@@ -11,6 +11,407 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import tempfile
 from dotenv import load_dotenv
+import io
+from io import BytesIO
+import pypandoc
+from docx import Document
+from docx.shared import Inches, Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+import re
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+from reportlab.platypus import Image, Spacer, PageBreak, Table, TableStyle, Paragraph, SimpleDocTemplate
+from reportlab.platypus.flowables import HRFlowable
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import cm, inch
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
+
+def gerar_relatorio_pdf_formatado(session_id: str, nome_solucao: str, resultado: str) -> bytes:
+    """Gera o relatório da avaliação em PDF, com formatação hierárquica e layout TOTVS."""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=2 * cm,
+        leftMargin=2 * cm,
+        topMargin=2 * cm,
+        bottomMargin=2 * cm,
+        title=f"Relatório de Avaliação – {nome_solucao}",
+    )
+
+    # Criar estilos personalizados
+    styles = getSampleStyleSheet()
+    
+    # Adicionar estilos customizados apenas se não existirem
+    estilos_custom = {
+        "TituloMain": {
+            "fontSize": 16,
+            "leading": 20,
+            "alignment": TA_CENTER,
+            "spaceAfter": 12,
+            "fontName": "Helvetica-Bold"
+        },
+        "SubtituloCustom": {
+            "fontSize": 11,
+            "leading": 14,
+            "alignment": TA_LEFT,
+            "spaceAfter": 6,
+            "fontName": "Helvetica"
+        },
+        "SecaoCustom": {
+            "fontSize": 13,
+            "leading": 16,
+            "spaceBefore": 16,
+            "spaceAfter": 10,
+            "fontName": "Helvetica-Bold"
+        },
+        "SubsecaoCustom": {
+            "fontSize": 11,
+            "leading": 14,
+            "spaceBefore": 10,
+            "spaceAfter": 6,
+            "fontName": "Helvetica-Bold"
+        },
+        "TextoCustom": {
+            "fontSize": 10,
+            "leading": 13,
+            "alignment": TA_JUSTIFY,
+            "spaceAfter": 6
+        },
+        "BulletCustom": {
+            "fontSize": 10,
+            "leading": 13,
+            "leftIndent": 20,
+            "spaceAfter": 4
+        },
+        "TopicoDestaque": {
+            "fontSize": 10,
+            "leading": 13,
+            "leftIndent": 0,
+            "spaceAfter": 6,
+            "fontName": "Helvetica-Bold"
+        },
+        "TopicoItem": {
+            "fontSize": 10,
+            "leading": 13,
+            "leftIndent": 15,
+            "spaceAfter": 4
+        },
+        "RodapeCustom": {
+            "fontSize": 8,
+            "leading": 10,
+            "alignment": TA_CENTER,
+            "textColor": colors.grey
+        }
+    }
+    
+    for nome, props in estilos_custom.items():
+        if nome not in styles:
+            styles.add(ParagraphStyle(name=nome, **props))
+
+    elementos = []
+
+    # ======================== CAPA ========================
+    elementos.append(Spacer(1, 80))
+    elementos.append(Paragraph("RESULTADO DA AVALIAÇÃO – PRIVACIDADE E IA", styles["TituloMain"]))
+    elementos.append(Spacer(1, 20))
+    elementos.append(Paragraph(f"<b>Solução:</b> {nome_solucao}", styles["SubtituloCustom"]))
+    elementos.append(Paragraph(f"<b>Sessão:</b> {session_id}", styles["SubtituloCustom"]))
+    elementos.append(Paragraph(
+        f"<b>Data de geração:</b> {datetime.now().strftime('%d/%m/%Y %H:%M')}",
+        styles["SubtituloCustom"]
+    ))
+    elementos.append(Spacer(1, 40))
+    elementos.append(Paragraph("<b>TOTVS • Governança de Dados</b>", styles["SubtituloCustom"]))
+    elementos.append(PageBreak())
+
+    # ======================== PROCESSAMENTO DO CONTEÚDO ========================
+    # Limpar emojis
+    resultado = re.sub(r"[\u2600-\u26FF\u2700-\u27BF\U0001F000-\U0010FFFF]", "", resultado)
+    
+    linhas = resultado.split("\n")
+    i = 0
+    em_tabela = False
+    linhas_tabela = []
+    
+    while i < len(linhas):
+        linha = linhas[i].strip()
+        
+        # Pular linhas vazias
+        if not linha:
+            if not em_tabela:
+                elementos.append(Spacer(1, 4))
+            i += 1
+            continue
+
+        # === FONTES DA AVALIAÇÃO ===
+        if "FONTES DA AVALIAÇÃO" in linha.upper():
+            elementos.append(Spacer(1, 10))
+            elementos.append(Paragraph("<b>FONTES DA AVALIAÇÃO:</b>", styles["SubsecaoCustom"]))
+            i += 1
+            continue
+
+        # === SEPARADORES (---) ===
+        if re.match(r'^-{3,}$', linha):
+            elementos.append(Spacer(1, 8))
+            elementos.append(HRFlowable(width="100%", thickness=1, color=colors.lightgrey))
+            elementos.append(Spacer(1, 8))
+            i += 1
+            continue
+
+        # === DETECÇÃO DE TABELAS ===
+        if "|" in linha:
+            if not em_tabela:
+                em_tabela = True
+                linhas_tabela = []
+            linhas_tabela.append(linha)
+            i += 1
+            continue
+        elif em_tabela:
+            # Fim da tabela
+            processar_tabela(linhas_tabela, elementos, styles)
+            linhas_tabela = []
+            em_tabela = False
+            continue
+
+        # === SEÇÕES NUMERADAS ===
+        # Seção principal: "1. TÍTULO"
+        if re.match(r'^\d+\.\s+[A-ZÀÁÂÃÇÉÊÍÓÔÕÚ]', linha):
+            elementos.append(Spacer(1, 12))
+            elementos.append(Paragraph(linha, styles["SecaoCustom"]))
+            i += 1
+            continue
+        
+        # Subseção: "1.1 Título"
+        if re.match(r'^\d+\.\d+\s+[A-ZÀÁÂÃÇÉÊÍÓÔÕÚ]', linha):
+            elementos.append(Spacer(1, 8))
+            elementos.append(Paragraph(linha, styles["SubsecaoCustom"]))
+            i += 1
+            continue
+
+        # === MARKDOWN HEADERS ===
+        if linha.startswith("### "):
+            elementos.append(Spacer(1, 10))
+            elementos.append(Paragraph(linha[4:].strip(), styles["SecaoCustom"]))
+            i += 1
+            continue
+        
+        if linha.startswith("#### "):
+            elementos.append(Spacer(1, 8))
+            elementos.append(Paragraph(linha[5:].strip(), styles["SubsecaoCustom"]))
+            i += 1
+            continue
+
+        # === STATUS EM DESTAQUE ===
+        if linha.upper().startswith("STATUS:"):
+            elementos.append(Spacer(1, 8))
+            elementos.append(Paragraph(f"<b>{linha}</b>", styles["TopicoDestaque"]))
+            i += 1
+            continue
+
+        # === TÓPICOS ESPECIAIS (Pontos Fortes:, Gaps Críticos:, etc) ===
+        if re.match(r'^[A-ZÀÁÂÃÇÉÊÍÓÔÕÚ][^:]*(\([^)]+\))?:\s*$', linha):
+            elementos.append(Spacer(1, 6))
+            elementos.append(Paragraph(f"<b>{linha}</b>", styles["TopicoDestaque"]))
+            i += 1
+            continue
+
+        # === LEGENDA COM CORES ===
+        if linha.startswith("Legenda:") or "<b>Legenda:</b>" in linha:
+            criar_legenda(linha, elementos)
+            i += 1
+            continue
+
+        # === CHECKBOXES ===
+        if re.match(r'^\s*•?\s*\[[\sx]\]', linha):
+            checkbox = "☑" if "[x]" in linha.lower() else "☐"
+            texto = re.sub(r'^\s*•?\s*\[[\sx]\]\s*', '', linha)
+            elementos.append(Paragraph(f"{checkbox} {formatar_texto(texto)}", styles["TopicoItem"]))
+            i += 1
+            continue
+
+        # === BULLETS ===
+        if linha.startswith("• ") or linha.startswith("- "):
+            texto = linha[2:].strip()
+            elementos.append(Paragraph(f"• {formatar_texto(texto)}", styles["BulletCustom"]))
+            i += 1
+            continue
+
+        # === ITENS NUMERADOS (dentro de listas) ===
+        if re.match(r'^\d+\.\s+[^A-ZÀÁÂÃÇÉÊÍÓÔÕÚ]', linha):
+            elementos.append(Paragraph(formatar_texto(linha), styles["TopicoItem"]))
+            i += 1
+            continue
+
+        # === TEXTO COMUM ===
+        elementos.append(Paragraph(formatar_texto(linha), styles["TextoCustom"]))
+        i += 1
+
+    # Processar última tabela se existir
+    if em_tabela and linhas_tabela:
+        processar_tabela(linhas_tabela, elementos, styles)
+
+    # ======================== RODAPÉ FINAL ========================
+    elementos.append(Spacer(1, 20))
+    elementos.append(HRFlowable(width="100%", thickness=1, color=colors.lightgrey))
+    elementos.append(Spacer(1, 10))
+    elementos.append(Paragraph(
+        "Gerado automaticamente pela API de Avaliação de Soluções de IA",
+        styles["RodapeCustom"]
+    ))
+    elementos.append(Paragraph("© TOTVS – Governança de Dados", styles["RodapeCustom"]))
+
+    doc.build(elementos)
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    return pdf_bytes
+
+
+def formatar_texto(texto: str) -> str:
+    """Converte markdown básico em tags HTML para ReportLab."""
+    # Negrito **texto**
+    texto = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', texto)
+    # Itálico *texto*
+    texto = re.sub(r'\*([^\*]+?)\*', r'<i>\1</i>', texto)
+    return texto
+
+
+def processar_tabela(linhas_tabela: list, elementos: list, styles):
+    """Processa e adiciona uma tabela ao documento."""
+    if len(linhas_tabela) < 1:
+        return
+    
+    # Filtrar linhas de separação
+    linhas_validas = []
+    for linha in linhas_tabela:
+        # Ignorar linhas separadoras (---, |---|---)
+        if re.match(r'^[\s\-\|:]+$', linha):
+            continue
+        linhas_validas.append(linha)
+    
+    if not linhas_validas:
+        return
+    
+    # Extrair células de cada linha
+    dados_tabela = []
+    max_colunas = 0
+    
+    for linha in linhas_validas:
+        celulas = [c.strip() for c in linha.split("|")]
+        # Remover primeira e última se vazias (bordas da tabela)
+        if celulas and celulas[0] == "":
+            celulas = celulas[1:]
+        if celulas and celulas[-1] == "":
+            celulas = celulas[:-1]
+        
+        if celulas:
+            celulas_formatadas = [formatar_texto(c) for c in celulas]
+            dados_tabela.append(celulas_formatadas)
+            max_colunas = max(max_colunas, len(celulas_formatadas))
+    
+    if not dados_tabela or max_colunas == 0:
+        return
+    
+    # Normalizar: todas as linhas com mesmo número de colunas
+    for row in dados_tabela:
+        while len(row) < max_colunas:
+            row.append("")
+    
+    # Calcular larguras de colunas
+    largura_disponivel = 17 * cm
+    
+    if max_colunas == 1:
+        larguras = [largura_disponivel]
+    elif max_colunas == 2:
+        larguras = [8.5*cm, 8.5*cm]
+    elif max_colunas == 3:
+        larguras = [5.5*cm, 5.5*cm, 6*cm]
+    elif max_colunas == 4:
+        larguras = [5*cm, 4*cm, 4*cm, 4*cm]
+    elif max_colunas == 5:
+        larguras = [4*cm, 3.5*cm, 3*cm, 3.5*cm, 3*cm]
+    elif max_colunas == 6:
+        larguras = [3.5*cm, 3*cm, 2.5*cm, 3*cm, 2.5*cm, 2.5*cm]
+    else:
+        # Muitas colunas: distribuir uniformemente
+        larguras = [largura_disponivel / max_colunas] * max_colunas
+    
+    # Criar tabela
+    tabela = Table(dados_tabela, colWidths=larguras)
+    
+    # Estilo da tabela
+    estilo = [
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]
+    
+    # Primeira linha como cabeçalho (fundo cinza, negrito)
+    if len(dados_tabela) > 1:
+        estilo.extend([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E0E0E0")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ])
+    
+    tabela.setStyle(TableStyle(estilo))
+    
+    elementos.append(Spacer(1, 8))
+    elementos.append(tabela)
+    elementos.append(Spacer(1, 8))
+
+
+def criar_legenda(linha: str, elementos: list):
+    """Cria uma legenda visual com cores."""
+    legenda_texto = linha.replace("<b>Legenda:</b>", "").replace("Legenda:", "").strip()
+    
+    # Detectar itens da legenda
+    itens = []
+    if "Bloqueador" in legenda_texto:
+        itens.append(("Bloqueador", colors.HexColor("#FF6B6B")))
+    if "Requer mitigação" in legenda_texto or "Requer mitigaçã" in legenda_texto:
+        itens.append(("Requer mitigação", colors.HexColor("#FFD93D")))
+    if "Gerenciável" in legenda_texto:
+        itens.append(("Gerenciável", colors.HexColor("#6BCF7F")))
+    
+    if not itens:
+        # Fallback: texto simples
+        elementos.append(Paragraph(f"<b>{linha}</b>", ParagraphStyle(name="Temp", fontSize=10)))
+        return
+    
+    # Criar mini-tabela com cores
+    dados = [["<b>Legenda:</b>"] + [f"<b>{nome}</b>" for nome, _ in itens]]
+    larguras = [3*cm] + [4*cm] * len(itens)
+    
+    tabela = Table(dados, colWidths=larguras)
+    
+    estilo = [
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("PADDING", (0, 0), (-1, -1), 4),
+    ]
+    
+    # Aplicar cores
+    for idx, (_, cor) in enumerate(itens, start=1):
+        estilo.append(("BACKGROUND", (idx, 0), (idx, 0), cor))
+    
+    tabela.setStyle(TableStyle(estilo))
+    
+    elementos.append(Spacer(1, 6))
+    elementos.append(tabela)
+    elementos.append(Spacer(1, 8))
 
 # ========================
 # 🔧 CONFIGURAÇÕES
@@ -46,13 +447,13 @@ try:
             base_url="https://proxy.dta.totvs.ai",
             api_key=OPENAI_API_KEY
         )
-        MODEL = "claude-3-7-sonnet"
+        MODEL = "gemini-2.5-flash"
     else:
         effective_key = ANTHROPIC_API_KEY or OPENAI_API_KEY
         if effective_key:
             from anthropic import Anthropic
             client = Anthropic(api_key=effective_key)
-            MODEL = "claude-3-sonnet-20240229"
+            MODEL = "gemini-2.5-flash"
 except Exception as e:
     logger.error(f"Falha ao inicializar cliente de IA: {e}.")
     client = None
@@ -116,7 +517,7 @@ def initialize_ai_client():
                 logger.info("✅ Cliente OpenAI criado com sucesso!")
                 
                 # CORREÇÃO 3: Verificar modelo disponível na proxy TOTVS
-                MODEL = "claude-3-5-sonnet"  # Modelo mais recente
+                MODEL = "gemini-2.5-flash"  # Modelo mais recente
                 logger.info(f"🎯 Modelo definido: {MODEL}")
                 logger.info(f"🌐 Base URL: https://proxy.dta.totvs.ai")
                 
@@ -144,7 +545,7 @@ def initialize_ai_client():
                     logger.error("4. Problemas de rede/firewall")
                     
                     # Tentar modelos alternativos
-                    alternative_models = ["claude-3-sonnet", "claude-3-7-sonnet", "gpt-4", "gpt-3.5-turbo"]
+                    alternative_models = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "claude-3-sonnet", "claude-3-7-sonnet", "gpt-4", "gpt-3.5-turbo"]
                     for alt_model in alternative_models:
                         try:
                             logger.info(f"🔄 Testando modelo alternativo: {alt_model}")
@@ -177,7 +578,7 @@ def initialize_ai_client():
                 logger.info("✅ Biblioteca Anthropic importada!")
                 
                 client = Anthropic(api_key=OPENAI_API_KEY)
-                MODEL = "claude-3-sonnet-20240229"
+                MODEL = "gemini-2.5-flash"
                 
                 logger.info(f"✅ Cliente Anthropic inicializado!")
                 logger.info(f"🎯 Modelo: {MODEL}")
@@ -298,76 +699,231 @@ def gerar_prompt_avaliacao(nome_solucao: str, fontes: List[str]) -> str:
     fontes_numeradas = "\n".join([f"{i+1}. {fonte}" for i, fonte in enumerate(fontes)])
     
     return f"""
-Você é um especialista sênior em privacidade de dados, segurança da informação e conformidade regulatória.
+Você é um especialista sênior em privacidade de dados, segurança da informação e conformidade regulatória, 
+com foco em avaliação de soluções de IA sob a perspectiva de Privacy by Design e frameworks NIST.
+
 Sua tarefa é realizar uma análise técnica detalhada da solução de IA **{nome_solucao}** baseada nas fontes fornecidas.
 
-### 📋 Fontes da Avaliação:
+Você deve responder exatamente no formato Markdown abaixo, preenchendo todas as seções. 
+Se não houver informações nas fontes, escreva "Não encontrado nas fontes".
+Não omita nenhuma seção, mesmo se estiver vazia.
+
+### 📋 FONTES DA AVALIAÇÃO:
 {fontes_numeradas}
 
-Por favor, estruture sua análise seguindo EXATAMENTE o formato abaixo:
+---
 
-### 1. 📝 INFORMAÇÕES BÁSICAS
+### 1. 📝 PERFIL DA SOLUÇÃO
+
+#### 1.1 Identificação
 - **Nome da Solução:** {nome_solucao}
 - **Fornecedor/Desenvolvedor:** [Identifique a partir das fontes]
-- **Finalidade Principal:** [Descreva o propósito da solução]
-- **Tipos de Dados Processados:** [Pessoais, sensíveis, biométricos, etc.]
-- **Localização do Processamento:** [Onde os dados são processados]
-- **Subprocessadores Identificados:** [Liste terceiros envolvidos]
+- **Categoria:** [Ex: Chatbot, Analytics, Reconhecimento facial]
+- **Modelo de Distribuição:** [SaaS, On-premise, Híbrido]
+
+#### 1.2 Caracterização do Tratamento
+- **Finalidade Principal:** [Descreva o propósito e casos de uso]
+- **Tipos de Dados Processados:** 
+  - Pessoais: [Liste]
+  - Sensíveis (Art. 5º, II LGPD): [Liste]
+  - Biométricos: [Se aplicável]
+  - Comportamentais: [Padrões, históricos]
+- **Base Legal:** [Consentimento, Legítimo interesse, Execução contratual, etc.]
+- **Volumetria Estimada:** [Quantidade de dados/usuários]
+
+#### 1.3 Infraestrutura e Cadeia de Processamento
+- **Localização do Processamento:** [País/Região]
+- **Localização do Armazenamento:** [Datacenter/Cloud]
+- **Transferência Internacional:** [Sim/Não - Países destino]
+- **Mecanismos de Salvaguarda:** [SCC, Adequação, Consentimento]
+- **Subprocessadores:** 
+  | Nome | Função | Localização | Dados Acessados |
+  |------|--------|-------------|-----------------|
+  | [Subproc. 1] | [Função] | [País] | [Tipo de dados] |
+
+---
 
 ### 2. 🔒 ANÁLISE PRIVACY BY DESIGN
-Avalie cada princípio:
-- **Minimização de Dados:** [Como a solução implementa coleta mínima]
-- **Finalidade e Proporcionalidade:** [Análise do uso adequado dos dados]
-- **Retenção e Descarte:** [Políticas de armazenamento e exclusão]
-- **Pseudonimização/Anonimização:** [Técnicas de proteção implementadas]
-- **Transparência e Consentimento:** [Como o usuário é informado e consente]
-- **Controle do Usuário:** [Direitos de acesso, correção, exclusão]
-- **Auditoria e Logs:** [Rastreabilidade das operações]
+
+Avalie cada princípio com score ⚫ (Alto) / 🟡 (Médio) / 🔴 (Baixo):
+
+| Princípio | Score | Implementação Identificada | Gaps |
+|-----------|-------|---------------------------|------|
+| **Minimização de Dados** | ⚫/🟡/🔴 | [Como limita coleta ao necessário] | [O que falta] |
+| **Finalidade e Proporcionalidade** | ⚫/🟡/🔴 | [Alinhamento coleta x finalidade] | [Desvios] |
+| **Retenção e Descarte** | ⚫/🟡/🔴 | [Políticas e automação] | [Ausências] |
+| **Pseudonimização/Anonimização** | ⚫/🟡/🔴 | [Técnicas implementadas] | [Fraquezas] |
+| **Criptografia** | ⚫/🟡/🔴 | [Em trânsito/repouso, algoritmos] | [Vulnerabilidades] |
+| **Transparência e Consentimento** | ⚫/🟡/🔴 | [Clareza, granularidade, revogação] | [Opacidades] |
+| **Controle do Usuário** | ⚫/🟡/🔴 | [Direitos LGPD implementados] | [Direitos ausentes] |
+| **Explicabilidade da IA** | ⚫/🟡/🔴 | [Interpretabilidade do modelo] | [Black boxes] |
+| **Auditoria e Logs** | ⚫/🟡/🔴 | [Eventos registrados, retenção] | [Gaps de rastreabilidade] |
+
+**Score Consolidado Privacy by Design:** [X/100]
+
+---
 
 ### 3. 📊 NIST PRIVACY FRAMEWORK
-Monte uma tabela com avaliação das subcategorias:
 
-| Subcategoria | Descrição | Aderência | Justificativa |
-|--------------|-----------|-----------|---------------|
-| CT.DP-P1 | Minimização de dados | ⚫/🟡/🔴 | [Explique] |
-| CT.DP-P2 | Qualidade dos dados | ⚫/🟡/🔴 | [Explique] |
-| CT.DP-P6 | Retenção de dados | ⚫/🟡/🔴 | [Explique] |
-| GV.PR-P1 | Política de privacidade | ⚫/🟡/🔴 | [Explique] |
-| ID.RA-P4 | Avaliação de riscos | ⚫/🟡/🔴 | [Explique] |
-| CM.AW-P3 | Conscientização | ⚫/🟡/🔴 | [Explique] |
+| Função | Subcategoria | Aderência | Justificativa |
+|--------|--------------|-----------|---------------|
+| **IDENTIFY** | ID.IM-P3 - Categorização de dados | ⚫/🟡/🔴 | [Evidências/Gaps] |
+| | ID.RA-P4 - Avaliação de riscos | ⚫/🟡/🔴 | [DPIA realizada?] |
+| **GOVERN** | GV.PO-P1 - Política de privacidade | ⚫/🟡/🔴 | [Existência/Adequação] |
+| | GV.AT-P2 - Papéis e responsabilidades | ⚫/🟡/🔴 | [Definição clara?] |
+| **CONTROL** | CT.DM-P2 - Minimização de dados | ⚫/🟡/🔴 | [Coleta mínima?] |
+| | CT.DP-P3 - Criptografia | ⚫/🟡/🔴 | [Protocolos/Algoritmos] |
+| | CT.DM-P4 - Retenção de dados | ⚫/🟡/🔴 | [Prazos definidos?] |
+| **COMMUNICATE** | CM.AW-P2 - Consentimento | ⚫/🟡/🔴 | [Granular/Informado?] |
+| | CM.AW-P3 - Conscientização | ⚫/🟡/🔴 | [Treinamento equipe?] |
+| **PROTECT** | PR.DS-P1 - Dados em repouso | ⚫/🟡/🔴 | [AES-256?] |
+| | PR.DS-P2 - Dados em trânsito | ⚫/🟡/🔴 | [TLS 1.3?] |
+| | PR.AC-P1 - Identidade e acesso | ⚫/🟡/🔴 | [MFA/RBAC?] |
 
-Legenda: ⚫ = Alto compliance | 🟡 = Compliance parcial | 🔴 = Baixo compliance
+**Score Consolidado NIST Privacy:** [X/100]
+
+---
 
 ### 4. 🤖 NIST AI RISK MANAGEMENT FRAMEWORK
-Avalie cada função:
-- **GOVERN (Governança):** [Estruturas de governança de IA identificadas]
-- **MAP (Mapeamento):** [Como os riscos de IA são identificados e categorizados]
-- **MEASURE (Medição):** [Métricas e indicadores de performance e risco]
-- **MANAGE (Gerenciamento):** [Controles e mitigações implementados]
 
-### 5. ⚠️ MATRIZ DE RISCOS IDENTIFICADOS
+| Função | Avaliação | Score |
+|--------|-----------|-------|
+| **GOVERN** | [Estruturas de governança de IA: políticas, comitês de ética, responsabilidades] | ⚫/🟡/🔴 |
+| **MAP** | [Identificação de riscos: bias, discriminação, opacidade, vazamento de dados] | ⚫/🟡/🔴 |
+| **MEASURE** | [Métricas implementadas: accuracy por grupo, fairness, taxa de reidentificação] | ⚫/🟡/🔴 |
+| **MANAGE** | [Controles: testes de bias, red teaming, monitoramento de drift, kill switch] | ⚫/🟡/🔴 |
 
-| Risco | Criticidade | Probabilidade | Impacto | Controles Atuais | Recomendações |
-|-------|-------------|---------------|---------|------------------|---------------|
-| [Risco 1] | 🔴/🟡/🟢 | Alta/Média/Baixa | Alto/Médio/Baixo | [Descreva] | [Sugira] |
-| [Risco 2] | 🔴/🟡/🟢 | Alta/Média/Baixa | Alto/Médio/Baixo | [Descreva] | [Sugira] |
+**Riscos Específicos de IA Identificados:**
+- **Bias Algorítmico:** [Probabilidade/Impacto] - [Controles atuais]
+- **Falta de Explicabilidade:** [Probabilidade/Impacto] - [Controles atuais]
+- **Model Drift:** [Probabilidade/Impacto] - [Controles atuais]
+- **Ataques Adversariais:** [Probabilidade/Impacto] - [Controles atuais]
 
-### 6. 📄 RECOMENDAÇÕES CONTRATUAIS
-- **Cláusulas de Auditoria:** [Detalhes específicos]
-- **Notificação de Incidentes:** [Prazos e procedimentos]
-- **Responsabilidade Solidária:** [Definições claras]
-- **Registro de Operações:** [Logs obrigatórios]
-- **Transferência Internacional:** [Cláusulas SCC se aplicável]
-- **Subprocessamento:** [Controles e aprovações]
+**Score Consolidado AI RMF:** [X/100]
 
-### 7. ✅ CONCLUSÃO E PARECER FINAL
-**Status da Avaliação:** [APROVADA / APROVADA COM RESSALVAS / REPROVADA]
+---
 
-**Justificativa:** [Fundamente sua decisão com base na análise]
+### 5. ⚠️ MATRIZ DE RISCOS CRÍTICOS
 
-**Próximos Passos:** [Ações recomendadas]
+| ID | Risco | Criticidade | Prob. | Impacto | Controles Atuais | Risco Residual | Recomendações |
+|----|-------|-------------|-------|---------|------------------|----------------|---------------|
+| R1 | [Ex: Transferência internacional sem SCC] | 🔴 Alta | Alta | Alto | [Nenhum] | 🔴 Crítico | [Implementar SCC imediatamente] |
+| R2 | [Ex: Ausência de DPIA - Art. 38 LGPD] | 🔴 Alta | Alta | Alto | [Nenhum] | 🔴 Crítico | [Realizar DPIA antes da implementação] |
+| R3 | [Ex: Viés discriminatório não testado] | 🟡 Média | Alta | Médio | [Parcial] | 🟡 Alto | [Auditorias trimestrais de fairness] |
+| R4 | [Ex: Logs retidos por apenas 90 dias] | 🟢 Baixa | Baixa | Médio | [Adequado] | 🟢 Baixo | [Estender para 12 meses] |
 
-**Prazo para Reavaliação:** [Quando revisitar esta análise]
+**Legenda:** 🔴 Bloqueador | 🟡 Requer mitigação | 🟢 Gerenciável
+
+---
+
+### 6. 📄 RECOMENDAÇÕES CONTRATUAIS ESSENCIAIS
+
+#### 6.1 Cláusulas Obrigatórias
+- **Definição de Papéis:** Controlador/Operador conforme Art. 5º LGPD
+- **Auditoria:** Direito de auditoria [frequência] com acesso a logs e documentação
+- **Incidentes:** Notificação em até [24-48h] com relatório completo em [X dias]
+- **Subprocessamento:** Autorização prévia escrita para novos subprocessadores
+- **Transferência Internacional:** SCC obrigatórias se dados saírem do Brasil
+- **Retenção de Dados:** Prazos claros e eliminação certificada ao fim do contrato
+- **Responsabilidade:** Solidária conforme Art. 42 LGPD com seguros adequados
+
+#### 6.2 SLAs de Privacidade
+| Métrica | Target | Penalidade |
+|---------|--------|------------|
+| Resposta a solicitação de titular | < 5 dias | [Crédito X%] |
+| Notificação de incidente (T0) | < 24h | [Multa R$ X] |
+| Disponibilidade | 99.9% | [Crédito progressivo] |
+
+---
+
+### 7. ✅ CONCLUSÃO E DECISÃO
+
+#### 7.1 Scores Consolidados
+- **Privacy by Design:** [X/100]
+- **NIST Privacy Framework:** [X/100]
+- **NIST AI RMF:** [X/100]
+- **SCORE GERAL:** [X/100]
+
+#### 7.2 Síntese de Conformidade
+**Pontos Fortes:**
+1. [Ponto forte 1 específico]
+2. [Ponto forte 2 específico]
+3. [Ponto forte 3 específico]
+
+**Gaps Críticos (Bloqueadores):**
+1. [Gap crítico 1] - Violação: Art. X LGPD
+2. [Gap crítico 2] - Violação: Art. Y LGPD
+
+**Gaps Significativos (Alta Prioridade):**
+1. [Gap significativo 1]
+2. [Gap significativo 2]
+
+#### 7.3 Decisão Final
+
+**STATUS:** [Selecione uma opção]
+
+☐ **APROVADA SEM RESSALVAS**
+- Score ≥ 85/100
+- Sem gaps críticos
+- Implementação autorizada imediatamente
+- Validade: [12 meses]
+
+☐ **APROVADA COM RESSALVAS**
+- Score 70-84/100
+- Gaps não críticos identificados
+- **Condições obrigatórias:**
+  1. [Condição específica 1] - Prazo: [data]
+  2. [Condição específica 2] - Prazo: [data]
+- Implementação piloto autorizada
+- Reavaliação obrigatória em: [data]
+
+☐ **REPROVADA - REQUER CORREÇÕES**
+- Score 40-69/100
+- Gaps críticos bloqueadores identificados
+- **Ações obrigatórias antes de nova avaliação:**
+  1. [Ação obrigatória 1]
+  2. [Ação obrigatória 2]
+- Nova avaliação após correções
+
+☐ **REPROVADA - NÃO RECOMENDADA**
+- Score < 40/100
+- Riscos inaceitáveis
+- Não conformidade grave com LGPD
+- Recomendação: Buscar solução alternativa
+
+#### 7.4 Justificativa da Decisão
+
+[Elabore 2-3 parágrafos fundamentando a decisão, incluindo:]
+- **Técnico:** Principais controles implementados ou ausentes
+- **Legal:** Artigos LGPD atendidos/violados e consequências regulatórias
+- **Risco:** Análise de riscos residuais vs apetite organizacional
+- **Contexto:** Criticidade para o negócio, alternativas disponíveis
+
+**Exemplo:**
+"A solução apresenta controles robustos de criptografia e consentimento, atingindo 76/100 no score geral. 
+Entretanto, identificou-se ausência de DPIA (Art. 38 LGPD) para tratamento de dados sensíveis de saúde 
+e transferência internacional sem SCC (Art. 33 LGPD), configurando gaps críticos. A decisão de APROVAÇÃO 
+COM RESSALVAS fundamenta-se na criticidade operacional da solução e compromisso contratual do fornecedor 
+em sanar gaps em 60 dias, com implementação inicial restrita a piloto com 100 usuários e processamento 
+exclusivo em território nacional até adequação completa."
+
+#### 7.5 Próximos Passos
+
+**Imediato (0-7 dias):**
+- [ ] Comunicar decisão às partes interessadas
+- [ ] Formalizar condições em adendo contratual
+- [ ] [Outra ação crítica]
+
+**Curto Prazo (30 dias):**
+- [ ] Validar cumprimento da condição 1
+- [ ] Estabelecer KPIs de monitoramento
+- [ ] [Outra ação prioritária]
+
+**Reavaliação:** [Data específica] - Validar cumprimento de todas as condições
+
+---
+
+**Elaborado por:** [Nome/Cargo] | **Data:** [Data] | **Validade:** [12 meses ou até gatilho]
 """
 
 def cleanup_old_sessions():
@@ -406,6 +962,96 @@ Gerado pela API de Avaliação de IA
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erro ao gerar PDF"
         )
+
+def _add_toc(paragraph):
+    """Insere um campo TOC (Table of Contents). O Word renderiza ao atualizar campos."""
+    fld = OxmlElement("w:fldSimple")
+    fld.set(qn("w:instr"), 'TOC \\o "1-3" \\h \\z \\u')
+    r = OxmlElement("w:r")
+    t = OxmlElement("w:t")
+    t.text = "Tabela de Conteúdos (atualize os campos para exibir)"
+    r.append(t)
+    fld.append(r)
+    paragraph._p.append(fld)
+
+
+def gerar_relatorio_docx(session_id: str, nome_solucao: str, resultado: str, cover_image_path: Optional[str] = None) -> bytes:
+    resultado = re.sub(r"[\U00010000-\U0010ffff]", "", resultado)
+    """
+    Gera o relatório .docx de avaliação com base no resultado da IA.
+    Retorna os bytes do arquivo.
+    """
+    doc = Document()
+
+    # Margens e fonte base
+    for section in doc.sections:
+        section.top_margin = Inches(1)
+        section.bottom_margin = Inches(1)
+        section.left_margin = Inches(1)
+        section.right_margin = Inches(1)
+
+    normal = doc.styles["Normal"].font
+    normal.name = "Calibri"
+    normal.size = Pt(11)
+
+    # CAPA
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    r = p.add_run("Resultado da Avaliação\n")
+    r.bold = True
+    r.font.size = Pt(28)
+
+    p2 = doc.add_paragraph(f"{nome_solucao} • Avaliação de Privacidade e IA\n")
+    p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p2.runs[0].font.size = Pt(14)
+
+    if cover_image_path and os.path.exists(cover_image_path):
+        pic = doc.add_picture(cover_image_path, width=Inches(5.5))
+        doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    doc.add_page_break()
+
+    # SUMÁRIO (TOC)
+    doc.add_paragraph("Sumário", style="Heading 1")
+    _add_toc(doc.add_paragraph())
+    doc.add_page_break()
+
+    # Helpers
+    def h1(text): doc.add_paragraph(text, style="Heading 1")
+    def h2(text): doc.add_paragraph(text, style="Heading 2")
+    def bullet(text): doc.add_paragraph(text, style="List Bullet")
+    def kv(label, value):
+        p = doc.add_paragraph()
+        r1 = p.add_run(f"{label}: ")
+        r1.bold = True
+        p.add_run(value)
+
+    # Corpo principal do resultado
+    h1("Resultado da Avaliação")
+    for bloco in resultado.split("\n\n"):
+        bloco = bloco.strip()
+        if not bloco:
+            continue
+        if bloco.startswith("### "):
+            h1(bloco.replace("###", "").strip())
+        elif bloco.startswith("#### "):
+            h2(bloco.replace("####", "").strip())
+        elif bloco.startswith("- "):
+            bullet(bloco.replace("- ", "").strip())
+        else:
+            doc.add_paragraph(bloco)
+
+    doc.add_page_break()
+
+    # Rodapé
+    doc.add_paragraph(f"Relatório gerado automaticamente pela API de Avaliação de IA", style="Normal")
+    doc.add_paragraph(f"Sessão: {session_id}", style="Normal")
+    doc.add_paragraph(f"© TOTVS – Governança de Dados", style="Normal")
+
+    # Retornar como bytes
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
 
 # ========================
 # 🏥 HEALTH CHECKS
@@ -507,7 +1153,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
                     messages=[
                         {"role": "system", "content": "Você é um especialista em privacidade e segurança de dados com ampla experiência em LGPD, GDPR, NIST Privacy Framework e NIST AI Risk Management Framework."}
                     ] + historico,
-                    max_tokens=8000,
+                    max_tokens=10000,
                     temperature=0.2,
                 )
                 resultado = response.choices[0].message.content
@@ -518,7 +1164,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
             else:
                 response = client.messages.create(
                     model=MODEL,
-                    max_tokens=8000,
+                    max_tokens=10000,
                     temperature=0.2,
                     messages=historico,
                 )
@@ -568,67 +1214,75 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 # ========================
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
-    """Chat contextual sobre a avaliação realizada"""
+    """Chat contextual sobre a avaliação realizada, usando agente RAG/chatbot com fontes/textos da sessão"""
     try:
         ensure_client_or_raise()
-        
+
         if not validate_session(request.session_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Sessão não encontrada. Realize uma avaliação primeiro."
             )
-        
+
         logger.info(f"💬 Chat iniciado para sessão: {request.session_id}")
-        
+
         historico = historico_conversas.get(request.session_id, [])
         historico.append({"role": "user", "content": request.pergunta})
-        
+
+        # Buscar fontes/textos da sessão
+        session_data = sessions_data.get(request.session_id, {})
+        fontes = session_data.get("fontes", [])
+        texto_extraido = session_data.get("texto_extraido_preview")
+        resultado = session_data.get("resultado")
+
+        # Importar criar_chatbot
         try:
-            if USE_PROXY:
-                response = client.chat.completions.create(
-                    model=MODEL,
-                    messages=[
-                        {"role": "system", "content": "Você é um assistente especializado em privacidade e segurança de dados. Responda de forma clara e objetiva com base no contexto da avaliação já realizada."}
-                    ] + historico,
-                    max_tokens=2000,
-                    temperature=0.3,
-                )
-                resposta = response.choices[0].message.content
+            from rag_chatbot import criar_chatbot, responder_qa_chain
+        except ImportError:
+            def criar_chatbot(fontes=None, textos_arquivos=None):
+                raise HTTPException(status_code=500, detail="Função criar_chatbot não implementada.")
+            def responder_qa_chain(qa_chain, pergunta):
+                raise HTTPException(status_code=500, detail="Função responder_qa_chain não implementada.")
+        # Instanciar chatbot com pelo menos um dos insumos
+        fontes_list = fontes if fontes else []
+        textos_list = [texto_extraido] if texto_extraido else []
+        if not fontes_list and not textos_list:
+            # fallback: tentar usar resultado da avaliação se existir
+            if resultado:
+                fontes_list = [resultado]
             else:
-                response = client.messages.create(
-                    model=MODEL,
-                    max_tokens=2000,
-                    temperature=0.3,
-                    messages=historico,
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Não há fontes, arquivos ou resultado disponíveis para responder a pergunta."
                 )
-                if hasattr(response, 'content') and isinstance(response.content, (list, tuple)):
-                    resposta = response.content[0].text
-                else:
-                    resposta = getattr(response, 'text', str(response))
-                    
+        chatbot = criar_chatbot(fontes=fontes_list, textos_arquivos=textos_list)
+
+        # Obter resposta do chatbot
+        try:
+            resultado = responder_qa_chain(chatbot, request.pergunta)
+            resposta = resultado["resposta"]
+            fontes = resultado["fontes"]
         except Exception as e:
-            logger.error(f"❌ Erro no cliente IA (chat): {e}")
+            logger.error(f"❌ Erro no agente RAG/chatbot: {e}")
             raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY, 
-                detail=f"Erro no serviço de IA: {str(e)}"
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Erro no agente RAG/chatbot: {str(e)}"
             )
-        
-        # Salvar resposta
+
+        # Salvar resposta no histórico
         historico.append({"role": "assistant", "content": resposta})
-        
-        # Manter apenas os últimos 20 exchanges para evitar contexto muito longo
         if len(historico) > 40:
             historico_conversas[request.session_id] = historico[-40:]
-        
+
         logger.info(f"✅ Chat concluído para sessão: {request.session_id}")
-        
+
         return ChatResponse(
             resposta=resposta,
             session_id=request.session_id,
             timestamp=datetime.now(),
-            historico_resumido=historico[-10:]  # Últimas 5 trocas
+            historico_resumido=historico[-10:]
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -639,120 +1293,151 @@ async def chat(request: ChatRequest):
         )
 
 # ========================
-# 📄 DOWNLOAD PDF
+# 📄 DOWNLOAD RELATÓRIO
 # ========================
-@app.get("/download_pdf")
-async def download_pdf(session_id: str):
-    """Download do relatório em PDF"""
+@app.get("/download_relatorio")
+async def download_relatorio(session_id: str):
+    """Gera e baixa o relatório em PDF (sem Pandoc/LaTeX)."""
     try:
         if not validate_session(session_id):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Sessão não encontrada"
-            )
-        
+            raise HTTPException(status_code=404, detail="Sessão não encontrada")
+
         session_data = sessions_data.get(session_id, {})
         resultado = session_data.get("resultado")
-        
+        nome_solucao = session_data.get("nome_solucao", "Solução de IA")
+
         if not resultado:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Avaliação não encontrada para esta sessão"
-            )
-        
-        # Gerar PDF
-        pdf_content = generate_pdf_content(session_id, resultado)
-        
-        # Salvar temporariamente
-        pdf_path = TEMP_DIR / f"avaliacao_{session_id}.txt"
+            raise HTTPException(status_code=404, detail="Avaliação não encontrada para esta sessão")
+
+        logo_path = os.path.join(os.path.dirname(__file__), "logo_totvs.png")
+        pdf_bytes = gerar_relatorio_pdf_formatado(session_id, nome_solucao, resultado)
+
+        pdf_path = TEMP_DIR / f"avaliacao_{session_id}.pdf"
         with open(pdf_path, "wb") as f:
-            f.write(pdf_content)
-        
-        logger.info(f"📄 PDF gerado para sessão: {session_id}")
-        
+            f.write(pdf_bytes)
+
+        logger.info(f"📄 PDF gerado diretamente para sessão: {session_id}")
         return FileResponse(
             path=pdf_path,
-            filename=f"avaliacao_privacidade_{session_id[:8]}.txt",
-            media_type="text/plain"
+            filename=f"avaliacao_privacidade_{session_id[:8]}.pdf",
+            media_type="application/pdf"
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erro ao gerar PDF para {session_id}: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Erro ao gerar PDF"
-        )
+        logger.error(f"❌ Erro ao gerar relatório PDF: {e}")
+        raise HTTPException(status_code=500, detail=f"Erro ao gerar PDF: {str(e)}")
 
 # ========================
 # 📁 UPLOAD DE ARQUIVOS
 # ========================
-@app.post("/upload_files/{session_id}")
-async def upload_files(session_id: str, files: List[UploadFile] = File(...)):
-    """Upload de documentos para análise"""
+@app.post("/upload_and_analyze/{session_id}")
+async def upload_and_analyze(session_id: str, file: UploadFile = File(...)):
+    """
+    Faz upload de um arquivo, extrai seu texto e executa uma análise automatizada
+    de privacidade e proteção de dados usando o agente RAG.
+    """
     try:
-        if not files:
+        if not file:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Nenhum arquivo enviado"
+                detail="Nenhum arquivo enviado."
             )
-        
-        uploaded_files = []
-        
-        for file in files:
-            # Ler conteúdo do arquivo
-            content = await file.read()
-            size = len(content)
-            
-            # Validar tamanho
-            if size > MAX_FILE_SIZE:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Arquivo {file.filename} excede o tamanho máximo de 10MB"
-                )
-            
-            # Validar extensão
-            file_ext = Path(file.filename).suffix.lower()
-            if file_ext not in ALLOWED_EXTENSIONS:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Tipo de arquivo {file_ext} não permitido"
-                )
-            
-            # Salvar arquivo
-            file_path = TEMP_DIR / f"{session_id}_{uuid.uuid4()}{file_ext}"
-            
-            with open(file_path, "wb") as f:
-                f.write(content)
-            
-            uploaded_files.append({
-                "filename": file.filename,
-                "size": size,
-                "path": str(file_path),
-                "content_type": file.content_type
-            })
-        
-        # Salvar informações dos arquivos na sessão
+
+        logger.info(f"📂 Iniciando upload e análise automática para sessão {session_id}")
+        file_ext = Path(file.filename).suffix.lower()
+        # ✅ Validação de extensão e tamanho
+        if file_ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Tipo de arquivo {file_ext} não permitido."
+            )
+        content = await file.read()
+        size = len(content)
+        if size > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Arquivo {file.filename} excede o tamanho máximo de 10MB."
+            )
+        # ✅ Salvar temporariamente
+        file_path = TEMP_DIR / f"{session_id}_{uuid.uuid4()}{file_ext}"
+        with open(file_path, "wb") as f:
+            f.write(content)
+        logger.info(f"💾 Arquivo salvo temporariamente em {file_path}")
+        # ✅ Extração de texto (função do rag_chatbot.py)
+        try:
+            from backend.rag_chatbot import extrair_texto_arquivo
+        except ImportError:
+            try:
+                from rag_chatbot import extrair_texto_arquivo
+            except ImportError:
+                extrair_texto_arquivo = None
+        if extrair_texto_arquivo is None:
+            raise HTTPException(status_code=500, detail="Função de extração de texto não disponível.")
+        class DummyFile:
+            def __init__(self, path, filename, content_type):
+                self.file = open(path, "rb")
+                self.name = filename
+                self.content_type = content_type
+            def read(self):
+                self.file.seek(0)
+                return self.file.read()
+            def close(self):
+                self.file.close()
+        fake_file = DummyFile(file_path, file.filename, file.content_type)
+        try:
+            texto_extraido = extrair_texto_arquivo(fake_file)
+        finally:
+            fake_file.close()
+        if not texto_extraido or not texto_extraido.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Não foi possível extrair texto legível do arquivo enviado."
+            )
+        logger.info(f"📑 Texto extraído com {len(texto_extraido)} caracteres.")
+        # ✅ Criação do agente RAG e análise automática
+        try:
+            from backend.rag_chatbot import criar_chatbot
+        except ImportError:
+            try:
+                from rag_chatbot import criar_chatbot
+            except ImportError:
+                criar_chatbot = None
+        if criar_chatbot is None:
+            raise HTTPException(status_code=500, detail="Função de criação do chatbot não disponível.")
+        chatbot = criar_chatbot(fontes=[], textos_arquivos=[texto_extraido])
+        pergunta_inicial = (
+            "Com base no documento enviado, identifique: "
+            "quem é o Encarregado de Dados (DPO), "
+            "quais políticas de privacidade são descritas, "
+            "e quem é o responsável técnico pelos dados."
+        )
+        logger.info("🤖 Enviando documento para análise RAG...")
+        resposta = chatbot.run(pergunta_inicial)
+        logger.info("✅ Análise concluída com sucesso.")
+        # ✅ Salvar sessão e metadados
         save_session_data(session_id, {
-            "uploaded_files": uploaded_files
+            "uploaded_file": file.filename,
+            "path": str(file_path),
+            "texto_extraido_preview": texto_extraido[:1000],
+            "resposta_agente": resposta,
+            "last_updated": datetime.now()
         })
-        
-        logger.info(f"📁 Upload concluído para sessão {session_id}: {len(uploaded_files)} arquivo(s)")
-        
-        return jsonable_encoder({
-            "message": "Upload concluído com sucesso",
-            "files_uploaded": len(uploaded_files),
-            "files": [{"filename": f["filename"], "size": f["size"]} for f in uploaded_files]
+        return JSONResponse(content={
+            "session_id": session_id,
+            "arquivo": file.filename,
+            "tamanho_bytes": size,
+            "resumo": resposta[:800],
+            "mensagem": "Upload e análise concluídos com sucesso."
         })
-        
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erro no upload para {session_id}: {str(e)}")
+        logger.error(f"❌ Erro em upload_and_analyze: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Erro no processamento do upload"
+            detail=f"Erro no processamento do arquivo: {str(e)}"
         )
 
 # ========================

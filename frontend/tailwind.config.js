@@ -1,11 +1,14 @@
 /** @type {import('tailwindcss').Config} */
-module.exports = {
-  darkMode: 'class', // importante!
+export default {
+  darkMode: 'class', // Mantém o controle manual do tema escuro
   content: [
-    "./src/**/*.{js,jsx,ts,tsx}",
+    "./index.html",               // Adicionado: importante para o Vite escanear o HTML raiz
+    "./src/**/*.{js,ts,jsx,tsx}", // Escaneia todos os componentes React
   ],
-  theme: { extend: {} },
+  theme: {
+    extend: {},
+  },
   plugins: [
-    require('@tailwindcss/typography'),
+    require('@tailwindcss/typography'), // Ativa o plugin prose
   ],
 }

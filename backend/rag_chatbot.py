@@ -1,74 +1,179 @@
 import io
+import logging
 import docx
-import fitz
+import fitz  # PyMuPDF
 from langchain_community.document_loaders import WebBaseLoader
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain.embeddings import OpenAIEmbeddings
-from langchain.vectorstores import FAISS
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_community.vectorstores import FAISS
 from langchain.chains import RetrievalQA
-from langchain.chat_models import ChatOpenAI
 from langchain.schema import Document
 from langchain.prompts import PromptTemplate
-import os
-from dotenv import load_dotenv
+from config import OPENAI_API_KEY, USE_PROXY, logger
+import httpx
 
-# Carrega variáveis do .env
-load_dotenv()
-api_key = os.getenv("OPENAI_API_KEY")
-use_proxy = os.getenv("USE_PROXY", "false").lower() == "true"
+# ==========================================
+# 🛠️ FUNÇÕES DE EXTRAÇÃO (VERSÃO BLINDADA)
+# ==========================================
 
-# Define proxy TOTVS se necessário
-if use_proxy:
-    os.environ["OPENAI_API_BASE"] = "https://proxy.dta.totvs.ai/v1"
-else:
-    os.environ.pop("OPENAI_API_BASE", None)
+def extrair_texto_arquivo(arquivo):
+    """
+    Função Mestra de Extração com Logs de Diagnóstico.
+    """
+    try:
+        filename = arquivo.filename.lower()
+        logger.info(f"📂 Processando arquivo: {filename}")
 
+        # 1. Leitura segura do binário (Reset de ponteiro)
+        try:
+            arquivo.file.seek(0)
+            content = arquivo.file.read()
+        except Exception:
+            arquivo.seek(0)
+            content = arquivo.read()
+
+        logger.info(f"💾 Tamanho do arquivo lido: {len(content)} bytes")
+
+        texto_final = ""
+
+        # 2. Seleção do Extrator
+        if filename.endswith(".pdf"):
+            texto_final = extrair_pdf(content)
+        elif filename.endswith(".docx"):
+            texto_final = extrair_docx(content)
+        elif filename.endswith(".txt"):
+            texto_final = content.decode("utf-8", errors="ignore")
+        else:
+            return ""
+
+        # 3. Limpeza e Validação
+        # Remove quebras de linha excessivas e espaços duplos
+        texto_limpo = " ".join(texto_final.split())
+        
+        if not texto_limpo or len(texto_limpo) < 50:
+            logger.error(f"🚨 ALERTA CRÍTICO: O texto extraído de {filename} está VAZIO ou muito curto!")
+            logger.error("   -> Verifique se o arquivo é uma imagem escaneada (sem OCR) ou usa Caixas de Texto complexas.")
+            # Retorna uma string vazia para forçar o erro no frontend se necessário, 
+            # ou retorna o pouco que achou.
+            return ""
+        
+        logger.info(f"✅ SUCESSO: Extraídos {len(texto_limpo)} caracteres.")
+        logger.info(f"👀 INÍCIO DO TEXTO: {texto_limpo[:300]}...")
+        
+        return texto_limpo
+
+    except Exception as e:
+        logger.error(f"❌ Erro fatal na extração: {e}")
+        return ""
+
+def extrair_pdf(content_bytes):
+    texto = ""
+    try:
+        with fitz.open(stream=content_bytes, filetype="pdf") as doc:
+            for page in doc:
+                texto += page.get_text() + "\n"
+    except Exception as e:
+        logger.error(f"Erro PyMuPDF: {e}")
+    return texto
+
+def extrair_docx(content_bytes):
+    """
+    Extração Agressiva de DOCX: Parágrafos, Tabelas e Cabeçalhos/Rodapés.
+    """
+    full_text = []
+    try:
+        doc = docx.Document(io.BytesIO(content_bytes))
+        
+        # 1. Corpo do Texto (Parágrafos)
+        for para in doc.paragraphs:
+            if para.text.strip():
+                full_text.append(para.text)
+        
+        # 2. Tabelas (Crucial para políticas de privacidade)
+        for table in doc.tables:
+            for row in table.rows:
+                row_data = []
+                for cell in row.cells:
+                    if cell.text.strip():
+                        row_data.append(cell.text.strip())
+                if row_data:
+                    full_text.append(" | ".join(row_data))
+
+        # 3. Cabeçalhos e Rodapés (Muitas vezes esquecidos)
+        for section in doc.sections:
+            # Cabeçalho
+            for header in [section.header, section.first_page_header, section.even_page_header]:
+                if header:
+                    for para in header.paragraphs:
+                        if para.text.strip():
+                            full_text.append(para.text)
+            # Rodapé
+            for footer in [section.footer, section.first_page_footer, section.even_page_footer]:
+                if footer:
+                    for para in footer.paragraphs:
+                        if para.text.strip():
+                            full_text.append(para.text)
+
+    except Exception as e:
+        logger.error(f"Erro python-docx: {e}")
+        
+    return "\n".join(full_text)
+
+# ==========================================
+# 🧠 RAG / LANGCHAIN
+# ==========================================
+
+def get_proxy_base_url():
+    if USE_PROXY:
+        return "https://proxy.dta.totvs.ai/v1" 
+    return None
 
 def criar_chatbot(fontes: list[str], textos_arquivos: list[str]):
-    """
-    Cria um chatbot RAG configurado para responder estritamente com base nas fontes fornecidas.
-    Ideal para análise de documentos de privacidade e LGPD.
-    """
-
     docs = []
 
-    # Carregar fontes web, se houver
+    # Carregar fontes web
     if fontes:
-        loader = WebBaseLoader(fontes)
-        docs += loader.load()
+        try:
+            loader = WebBaseLoader(fontes)
+            docs += loader.load()
+        except Exception as e:
+            logger.error(f"Erro WebBaseLoader: {e}")
 
-    # Adicionar textos extraídos de arquivos
+    # Adicionar textos de arquivos
     for texto in textos_arquivos:
-        docs.append(Document(page_content=texto))
+        if texto and len(texto.strip()) > 50: 
+            docs.append(Document(page_content=texto))
 
     if not docs:
-        raise ValueError("Nenhuma fonte válida fornecida para o chatbot.")
+        return None
 
-    # === Divisão dos textos ===
-    splitter = RecursiveCharacterTextSplitter(chunk_size=900, chunk_overlap=200)
+    # Configurações do RAG
+    splitter = RecursiveCharacterTextSplitter(chunk_size=2000, chunk_overlap=200)
     chunks = splitter.split_documents(docs)
-
-    # === Embeddings otimizados para português ===
+    
+    base_url = get_proxy_base_url()
+    http_client = httpx.Client(verify=False)
+    
     embeddings = OpenAIEmbeddings(
         model="text-embedding-3-large",
-        openai_api_key=api_key
+        openai_api_key=OPENAI_API_KEY,
+        openai_api_base=base_url,
+        http_client=http_client,
+        check_embedding_ctx_length=False
     )
 
-    vectorstore = FAISS.from_documents(chunks, embeddings)
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 6})
+    try:
+        vectorstore = FAISS.from_documents(chunks, embeddings)
+        retriever = vectorstore.as_retriever(search_kwargs={"k": 5})
+    except Exception as e:
+        logger.error(f"Erro VectorStore: {e}")
+        return None
 
-    # === Prompt customizado e seguro ===
     prompt_template = """
-Você é um assistente especializado em privacidade e proteção de dados (LGPD e GDPR).
-Sua tarefa é responder com base **exclusivamente** nas informações do contexto abaixo.
+Você é um assistente de auditoria de privacidade.
+Use o contexto abaixo para responder. Se a informação não estiver no contexto, diga que não encontrou.
 
-⚠️ Instruções obrigatórias:
-- Se a informação solicitada não estiver presente no contexto, diga exatamente:
-  "Não encontrei essa informação no documento fornecido."
-- Não invente nomes, dados ou políticas que não aparecem nas fontes.
-- Sempre responda em português claro e formal.
-
-Contexto (trechos recuperados):
+Contexto:
 {context}
 
 Pergunta:
@@ -76,72 +181,33 @@ Pergunta:
 
 Resposta:
 """
+    prompt = PromptTemplate(template=prompt_template, input_variables=["context", "question"])
 
-    prompt = PromptTemplate(
-        template=prompt_template,
-        input_variables=["context", "question"]
-    )
-
-    # === Modelo de linguagem ===
     llm = ChatOpenAI(
-        temperature=0.0,  # Factual, sem criatividade
-        model="gemini-2.5-flash",
-        openai_api_key=api_key,
+        temperature=0.0,
+        model_name="gemini-2.5-flash",
+        openai_api_key=OPENAI_API_KEY,
+        openai_api_base=base_url,
+        http_client=http_client
     )
 
-    # === Criação do chain com controle total ===
     qa_chain = RetrievalQA.from_chain_type(
         llm=llm,
         retriever=retriever,
         chain_type="stuff",
         chain_type_kwargs={"prompt": prompt},
-        return_source_documents=True  # Mantém as fontes para auditoria
+        return_source_documents=True
     )
 
     return qa_chain
 
 def responder_qa_chain(qa_chain, pergunta: str):
-    """
-    Executa o chain RAG de forma segura, retornando resposta e fontes.
-    Usa .invoke() para evitar erro de múltiplos outputs.
-    Retorna um dicionário com 'resposta' e 'fontes'.
-    """
-    resultado = qa_chain.invoke({"query": pergunta})
-    resposta = resultado.get("result")
-    fontes = resultado.get("source_documents", [])
-    return {"resposta": resposta, "fontes": fontes}
-
-# Extração de arquivos
-def extrair_texto_arquivo(arquivo):
-    tipo = arquivo.type
-    nome = arquivo.name.lower()
-
-    if tipo == "application/pdf" or nome.endswith(".pdf"):
-        return extrair_pdf(arquivo)
-    elif tipo == "text/plain" or nome.endswith(".txt"):
-        return extrair_txt(arquivo)
-    elif tipo == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" or nome.endswith(".docx"):
-        return extrair_docx(arquivo)
-    else:
-        raise ValueError(f"Tipo de arquivo não suportado: {tipo}")
-
-def extrair_pdf(arquivo):
-    texto = ""
-    with fitz.open(stream=arquivo.read(), filetype="pdf") as doc:
-        for pagina in doc:
-            texto += pagina.get_text()
-    return texto
-
-def extrair_txt(arquivo):
-    conteudo = arquivo.read()
     try:
-        return conteudo.decode("utf-8")
-    except UnicodeDecodeError:
-        return conteudo.decode("latin-1")
-
-def extrair_docx(arquivo):
-    texto = ""
-    doc = docx.Document(io.BytesIO(arquivo.read()))
-    for paragrafo in doc.paragraphs:
-        texto += paragrafo.text + "\n"
-    return texto
+        resultado = qa_chain.invoke({"query": pergunta})
+        return {
+            "resposta": resultado.get("result"),
+            "fontes": []
+        }
+    except Exception as e:
+        logger.error(f"Erro RAG: {e}")
+        return {"resposta": "Erro ao processar.", "fontes": []}

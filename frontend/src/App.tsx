@@ -19,6 +19,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+// Função para detectar a URL da API
 const getApiBase = (): string => {
   if (import.meta.env.VITE_API_BASE) {
     return import.meta.env.VITE_API_BASE as string;
@@ -31,6 +32,7 @@ const getApiBase = (): string => {
 
 const API_BASE = getApiBase();
 
+// Tipos
 type HistoryItem = {
   session_id: string;
   solucao: string;
@@ -50,6 +52,7 @@ type UploadedFile = {
   type: string;
 };
 
+// Contexto de Tema
 const ThemeContext = createContext<{ theme: "light" | "dark"; toggle: () => void } | null>(null);
 const useTheme = () => {
   const ctx = useContext(ThemeContext);
@@ -80,11 +83,7 @@ const ThemeToggle: React.FC = () => {
       className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"
       aria-label="Alternar tema"
     >
-      {theme === "light" ? (
-        <Moon className="w-5 h-5" />
-      ) : (
-        <Sun className="w-5 h-5 text-yellow-400" />
-      )}
+      {theme === "light" ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5 text-yellow-400" />}
     </button>
   );
 };
@@ -126,36 +125,25 @@ export default function App(): JSX.Element {
     return () => clearInterval(id);
   }, []);
 
-  // Upload de arquivos
+  // --- Funções de Upload ---
   const handleFileSelect = (files: FileList | null) => {
     if (!files) return;
-    
     const allowedTypes = ['.pdf', '.doc', '.docx', '.txt'];
-    const maxSize = 10 * 1024 * 1024; // 10MB
+    const maxSize = 10 * 1024 * 1024;
     
     const newFiles: UploadedFile[] = [];
-    
     Array.from(files).forEach(file => {
       const ext = '.' + file.name.split('.').pop()?.toLowerCase();
-      
       if (!allowedTypes.includes(ext)) {
-        alert(`Arquivo ${file.name} não é permitido. Use: PDF, DOC, DOCX ou TXT`);
+        alert(`Arquivo ${file.name} não permitido.`);
         return;
       }
-      
       if (file.size > maxSize) {
         alert(`Arquivo ${file.name} excede 10MB`);
         return;
       }
-      
-      newFiles.push({
-        file,
-        name: file.name,
-        size: file.size,
-        type: file.type
-      });
+      newFiles.push({ file, name: file.name, size: file.size, type: file.type });
     });
-    
     setUploadedFiles(prev => [...prev, ...newFiles]);
   };
 
@@ -171,37 +159,48 @@ export default function App(): JSX.Element {
 
   const uploadFilesToServer = async () => {
     if (uploadedFiles.length === 0) return;
-    
     const formData = new FormData();
-    uploadedFiles.forEach(uf => {
-      formData.append('files', uf.file);
-    });
-    
+    uploadedFiles.forEach(uf => formData.append('file', uf.file));
     try {
-      await axios.post(
-        `${API_BASE}/upload_and_analyze/${sessionId}`,
-        formData,
-        {
-          headers: { 'Content-Type': 'multipart/form-data' }
-        }
-      );
-      console.log('Arquivos enviados com sucesso');
+      await axios.post(`${API_BASE}/upload_and_analyze/${sessionId}`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
     } catch (error) {
-      console.error('Erro ao enviar arquivos:', error);
-      alert('Erro ao enviar arquivos. Veja o console para detalhes.');
+      console.error('Erro upload:', error);
     }
   };
 
+  // --- Funções Principais ---
   const handleAvaliacao = async () => {
-    if (!nomeSolucao.trim() || !fontes.trim()) {
-      alert("Preencha Nome da Solução e pelo menos uma Fonte.");
+    // 1. Validação Obrigatória do Nome
+    if (!nomeSolucao.trim()) {
+      alert("Por favor, preencha o Nome da Solução.");
       return;
     }
 
+    // 2. Validação Condicional: Precisa de Links OU Arquivos
+    const temLinks = fontes.trim().length > 0;
+    const temArquivos = uploadedFiles.length > 0;
+
+    if (!temLinks && !temArquivos) {
+      alert("Você precisa fornecer pelo menos uma Fonte (link) OU fazer upload de um documento para análise.");
+      return;
+    }
+
+    // Preparação das fontes (Links)
     let fontesArr = fontes.split("\n").map((f) => f.trim()).filter(Boolean);
+
+    // TRUQUE PARA O BACKEND: 
+    // Se não tiver links, mas tiver arquivos, enviamos um aviso para o backend não reclamar da lista vazia
+    if (fontesArr.length === 0 && temArquivos) {
+      fontesArr = ["(Análise baseada nos arquivos enviados em anexo)"];
+    }
 
     fontesArr = fontesArr.map((fonte) => {
       const f = fonte.toLowerCase();
+      // Ignora formatação de URL se for apenas texto indicativo
+      if (f.startsWith("(")) return fonte;
+
       if (f.includes(".") && !f.startsWith("http://") && !f.startsWith("https://")) {
         return `https://${f}`;
       }
@@ -209,32 +208,25 @@ export default function App(): JSX.Element {
     });
 
     setLoading(true);
-    setResultado("⏳ Avaliando...");
+    setResultado(null);
     setUsandoBackup(false);
     setFontesFalharam([]);
 
     try {
-      // Upload de arquivos se houver
-      if (uploadedFiles.length > 0) {
-        await uploadFilesToServer();
-      }
+      if (uploadedFiles.length > 0) await uploadFilesToServer();
 
       const res = await axios.post(
         `${API_BASE}/avaliar_privacidade`,
-        {
-          session_id: sessionId,
-          nome_solucao: nomeSolucao,
-          fontes: fontesArr,
-        },
-        { timeout: 120_000 }
+        { session_id: sessionId, nome_solucao: nomeSolucao, fontes: fontesArr },
+        { timeout: 300000 } // 🟢 AUMENTADO PARA 5 MINUTOS (300s)
       );
 
-      const md = res.data?.resultado ?? "Sem conteúdo retornado.";
+      const md = res.data?.resultado ?? "Sem conteúdo.";
       setResultado(md);
       setUsandoBackup(res.data?.usando_backup || false);
       setFontesFalharam(res.data?.fontes_falharam || []);
 
-      const item: HistoryItem = {
+      setHistorico((h) => [...h, {
         session_id: sessionId,
         solucao: nomeSolucao,
         autor: autor || undefined,
@@ -242,16 +234,10 @@ export default function App(): JSX.Element {
         resultado: md,
         usando_backup: res.data?.usando_backup,
         fontes_falharam: res.data?.fontes_falharam,
-      };
-      setHistorico((h) => [...h, item]);
+      }]);
 
-      setNomeSolucao("");
-      setAutor("");
-      setFontes("");
-      setUploadedFiles([]);
-      setChatMessages([]);
     } catch (err: any) {
-      console.error("Erro /avaliar_privacidade:", err);
+      console.error("Erro avaliação:", err);
       const msg = err?.response?.data?.detail || err?.message || String(err);
       setResultado(`❌ Erro: ${msg}`);
     } finally {
@@ -261,11 +247,6 @@ export default function App(): JSX.Element {
 
   const handleSendChat = async () => {
     if (!chatInput.trim()) return;
-    if (!resultado) {
-      alert("Realize uma avaliação primeiro antes de usar o chat.");
-      return;
-    }
-    
     const userMsg: ChatMessage = { role: "user", content: chatInput.trim() };
     setChatMessages((m) => [...m, userMsg]);
     const texto = chatInput.trim();
@@ -273,331 +254,223 @@ export default function App(): JSX.Element {
     setChatLoading(true);
 
     try {
-      const res = await axios.post(`${API_BASE}/chat`, {
-        session_id: sessionId,
-        pergunta: texto, // ← CORREÇÃO: era 'mensagem', deve ser 'pergunta'
-      });
+      const res = await axios.post(`${API_BASE}/chat`, { session_id: sessionId, pergunta: texto });
       const botResposta = res.data?.resposta ?? "Sem resposta.";
-      const botMsg: ChatMessage = { role: "assistant", content: botResposta };
-      setChatMessages((m) => [...m, botMsg]);
-      // Se quiser exibir fontes, pode acessar res.data.fontes
+      setChatMessages((m) => [...m, { role: "assistant", content: botResposta }]);
     } catch (err: any) {
-      console.error("Erro /chat:", err);
-      const errMsg = err?.response?.data?.detail || err?.message || String(err);
-      setChatMessages((m) => [
-        ...m,
-        { role: "assistant", content: `❌ Erro: ${errMsg}` },
-      ]);
+      setChatMessages((m) => [...m, { role: "assistant", content: "Erro no chat." }]);
     } finally {
       setChatLoading(false);
     }
   };
 
-  const baixarPDF = () => {
-  window.open(
-    `${API_BASE}/download_relatorio?session_id=${encodeURIComponent(sessionId)}`,
-    "_blank"
-    );
-  };
-
-  const baixarDOCX = () => {
-    window.open(
-      `${API_BASE}/download_docx?session_id=${encodeURIComponent(sessionId)}`,
-      "_blank"
-    );
-  };
-
-  const carregarHistoricoItem = (item: HistoryItem) => {
-    setResultado(item.resultado);
-    setNomeSolucao(item.solucao);
-    setUsandoBackup(item.usando_backup || false);
-    setFontesFalharam(item.fontes_falharam || []);
-  };
-
-  const formatFileSize = (bytes: number): string => {
+  const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return bytes + ' B';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   };
 
+  // --- Renderização ---
   return (
     <ThemeProvider>
       <div className="flex min-h-screen bg-gradient-to-br from-gray-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 text-gray-900 dark:text-gray-100">
+        
         {/* Sidebar */}
-        <aside
-          className={`${
-            historicoAberto ? "w-80" : "w-12"
-          } bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 transition-all duration-300 flex flex-col`}
-        >
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-            {historicoAberto ? (
-              <div className="flex items-center gap-3">
-                <HistoryIcon className="w-5 h-5" />
-                <h3 className="font-semibold">Histórico</h3>
-              </div>
-            ) : (
-              <div />
-            )}
-            <button
-              type="button"
-              className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
-              onClick={() => setHistoricoAberto((v) => !v)}
-              aria-label="Alternar histórico"
-            >
-              {historicoAberto ? (
-                <ChevronLeft className="w-5 h-5" />
-              ) : (
-                <ChevronRight className="w-5 h-5" />
-              )}
+        <aside className={`${historicoAberto ? "w-80" : "w-12"} bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 transition-all duration-300 flex flex-col`}>
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-800">
+            {historicoAberto && <div className="flex items-center gap-2 font-semibold"><HistoryIcon className="w-5 h-5"/> Histórico</div>}
+            <button onClick={() => setHistoricoAberto(!historicoAberto)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded">
+              {historicoAberto ? <ChevronLeft size={20} /> : <ChevronRight size={20} />}
             </button>
           </div>
-
           {historicoAberto && (
             <div className="p-3 overflow-y-auto flex-1 space-y-2">
-              {historico.length === 0 ? (
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  Nenhuma avaliação.
-                </p>
-              ) : (
-                historico
-                  .slice()
-                  .reverse()
-                  .map((it, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-lg bg-gray-50 dark:bg-gray-800 cursor-pointer hover:shadow"
-                      onClick={() => carregarHistoricoItem(it)}
-                    >
-                      <div className="font-medium text-sm">{it.solucao}</div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400">
-                        Autor: {it.autor ?? "—"}
-                      </div>
-                      <div className="text-xs text-gray-400 mt-1">{it.data}</div>
-                    </div>
-                  ))
-              )}
+              {historico.slice().reverse().map((it, idx) => (
+                <div key={idx} className="p-3 rounded bg-gray-50 dark:bg-gray-800 hover:shadow cursor-pointer" onClick={() => {
+                  setResultado(it.resultado);
+                  setNomeSolucao(it.solucao);
+                }}>
+                  <div className="font-medium text-sm">{it.solucao}</div>
+                  <div className="text-xs text-gray-400">{it.data}</div>
+                </div>
+              ))}
             </div>
           )}
         </aside>
 
-        {/* Main */}
-        <div className="flex-1 flex flex-col">
-          <header className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-800">
+        {/* Main Content */}
+        <div className="flex-1 flex flex-col h-screen overflow-hidden">
+          <header className="flex items-center justify-between px-6 py-4 border-b bg-white/80 dark:bg-gray-900/80 backdrop-blur border-gray-200 dark:border-gray-800">
             <div className="flex items-center gap-3">
               <Shield className="w-8 h-8 text-blue-600" />
-              <div>
-                <h1 className="text-2xl font-bold">Avaliação de Soluções de IA</h1>
-                <p className="text-sm text-gray-600 dark:text-gray-400">
-                  Privacy by Design & Frameworks de Conformidade
-                </p>
-              </div>
+              <h1 className="text-xl font-bold">Avaliação de IA & Privacidade</h1>
             </div>
             <div className="flex items-center gap-3">
-              <div
-                className={`text-sm px-3 py-1 rounded-full ${
-                  apiStatus === "online"
-                    ? "bg-green-100 text-green-800"
-                    : "bg-red-100 text-red-800"
-                }`}
-              >
-                {apiStatus === "online" ? "API Online" : "API Offline"}
-              </div>
+              <span className={`text-xs px-2 py-1 rounded-full ${apiStatus==="online"?"bg-green-100 text-green-800":"bg-red-100 text-red-800"}`}>
+                {apiStatus === "online" ? "Online" : "Offline"}
+              </span>
               <ThemeToggle />
             </div>
           </header>
 
-          <main className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 overflow-y-auto">
-            <section className="bg-white dark:bg-gray-900 rounded-2xl shadow p-6 space-y-4">
-              <h2 className="text-lg font-semibold">Formulário de Avaliação</h2>
-              <input
-                placeholder="Nome da Solução"
-                value={nomeSolucao}
-                onChange={(e) => setNomeSolucao(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2"
-              />
-              <input
-                placeholder="Autor da Avaliação (opcional)"
-                value={autor}
-                onChange={(e) => setAutor(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2"
-              />
-              <textarea
-                placeholder="Fontes (uma por linha)"
-                value={fontes}
-                onChange={(e) => setFontes(e.target.value)}
-                rows={5}
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2"
-              />
-
-              {/* Upload de Documentos */}
-              <div
-                onDrop={handleDrop}
-                onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                onDragLeave={() => setIsDragging(false)}
-                className={`border-dashed border-2 rounded-lg p-4 text-center transition-colors ${
-                  isDragging
-                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                    : 'border-gray-200 dark:border-gray-800'
-                }`}
-              >
-                <input
-                  type="file"
-                  id="file-upload"
-                  multiple
-                  accept=".pdf,.doc,.docx,.txt"
-                  onChange={(e) => handleFileSelect(e.target.files)}
-                  className="hidden"
+          <main className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 overflow-hidden">
+            
+            {/* Coluna Esquerda: Formulário */}
+            <section className="flex flex-col gap-4 overflow-y-auto pr-2 custom-scrollbar">
+              <div className="bg-white dark:bg-gray-900 rounded-xl shadow p-6 space-y-4">
+                <h2 className="font-semibold text-lg">Nova Avaliação</h2>
+                <input 
+                  className="w-full p-2 border rounded bg-transparent dark:border-gray-700" 
+                  placeholder="Nome da Solução (Obrigatório)" 
+                  value={nomeSolucao} onChange={e=>setNomeSolucao(e.target.value)} 
                 />
-                <label htmlFor="file-upload" className="cursor-pointer">
-                  <Upload className="mx-auto h-6 w-6 text-gray-400 mb-2" />
-                  <div className="text-sm text-gray-500 dark:text-gray-400">
-                    Arraste arquivos ou clique para selecionar
+                <input 
+                  className="w-full p-2 border rounded bg-transparent dark:border-gray-700" 
+                  placeholder="Autor (Opcional)" 
+                  value={autor} onChange={e=>setAutor(e.target.value)} 
+                />
+                <textarea 
+                  className="w-full p-2 border rounded bg-transparent dark:border-gray-700" 
+                  rows={4} 
+                  // 🟢 PLACEHOLDER DINÂMICO
+                  placeholder={
+                    uploadedFiles.length > 0 
+                    ? "Links adicionais (opcional, pois você já anexou arquivos)..." 
+                    : "Links das fontes (obrigatório se não houver arquivos)..."
+                  }
+                  value={fontes} onChange={e=>setFontes(e.target.value)} 
+                />
+                
+                {/* Area de Upload */}
+                <div 
+                  onDrop={handleDrop} 
+                  onDragOver={e=>{e.preventDefault(); setIsDragging(true)}} 
+                  onDragLeave={()=>setIsDragging(false)}
+                  className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${isDragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 dark:border-gray-700'}`}
+                >
+                  <input id="file-up" type="file" multiple accept=".pdf,.doc,.docx,.txt" className="hidden" onChange={e=>handleFileSelect(e.target.files)} />
+                  <label htmlFor="file-up" className="cursor-pointer flex flex-col items-center gap-2">
+                    <Upload className="text-gray-400"/>
+                    <span className="text-sm text-gray-500">Clique ou arraste arquivos (PDF, DOCX)</span>
+                  </label>
+                </div>
+
+                {uploadedFiles.length > 0 && (
+                  <div className="space-y-1">
+                    {uploadedFiles.map((f, i) => (
+                      <div key={i} className="flex justify-between items-center text-sm bg-gray-50 dark:bg-gray-800 p-2 rounded">
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <FileIcon size={14} className="flex-shrink-0 text-blue-500"/>
+                          <span className="truncate max-w-[200px]">{f.name}</span>
+                        </div>
+                        <button onClick={()=>removeFile(i)} className="text-gray-500 hover:text-red-500"><X size={14}/></button>
+                      </div>
+                    ))}
                   </div>
-                  <div className="text-xs text-gray-400 mt-1">
-                    PDF, DOC, DOCX, TXT (máx. 10MB)
-                  </div>
-                </label>
+                )}
+
+                <button 
+                  onClick={handleAvaliacao} 
+                  disabled={loading}
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg font-medium disabled:opacity-50 transition-colors"
+                >
+                  {loading ? "Avaliando (isso pode levar alguns minutos)..." : "Iniciar Avaliação"}
+                </button>
               </div>
 
-              {/* Lista de arquivos */}
-              {uploadedFiles.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="text-sm font-medium">Arquivos selecionados:</h3>
-                  {uploadedFiles.map((file, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded"
-                    >
-                      <div className="flex items-center gap-2">
-                        <FileIcon className="w-4 h-4 text-blue-600" />
-                        <span className="text-sm">{file.name}</span>
-                        <span className="text-xs text-gray-500">
-                          ({formatFileSize(file.size)})
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => removeFile(idx)}
-                        className="p-1 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+              {/* Chat */}
+              <div className="bg-white dark:bg-gray-900 rounded-xl shadow p-6 flex-1 flex flex-col min-h-[300px]">
+                <h2 className="font-semibold mb-3 flex gap-2"><MessageSquare size={20}/> Chat com a IA</h2>
+                <div className="flex-1 overflow-y-auto space-y-3 mb-3 p-2 bg-gray-50 dark:bg-gray-800 rounded custom-scrollbar">
+                  {chatMessages.length === 0 && <div className="text-center text-gray-400 text-sm mt-10">O chat estará disponível após a avaliação.</div>}
+                  {chatMessages.map((m, i) => (
+                    <div key={i} className={`p-2 rounded max-w-[85%] text-sm ${m.role==='user'?'ml-auto bg-blue-100 dark:bg-blue-900 text-gray-900 dark:text-gray-100':'bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-200 shadow-sm'}`}>
+                      <ReactMarkdown>{m.content}</ReactMarkdown>
                     </div>
                   ))}
+                  {chatLoading && <div className="text-xs text-gray-500 animate-pulse">Digitando...</div>}
                 </div>
-              )}
-
-              <button
-                onClick={handleAvaliacao}
-                disabled={loading}
-                className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white py-2 rounded-lg font-medium"
-              >
-                {loading ? "Processando..." : "Iniciar Avaliação"}
-              </button>
+                <div className="flex gap-2">
+                  <input 
+                    className="flex-1 p-2 border rounded bg-transparent dark:border-gray-700" 
+                    placeholder="Faça uma pergunta sobre o relatório..." 
+                    value={chatInput} onChange={e=>setChatInput(e.target.value)}
+                    onKeyDown={e=>e.key==='Enter' && handleSendChat()}
+                    disabled={!resultado}
+                  />
+                  <button onClick={handleSendChat} disabled={!resultado} className="p-2 bg-blue-600 text-white rounded disabled:opacity-50"><Send size={18}/></button>
+                </div>
+              </div>
             </section>
 
-            <section className="bg-white dark:bg-gray-900 rounded-2xl shadow p-6 flex flex-col">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold">Resultado da Avaliação</h2>
+            {/* Coluna Direita: Resultado */}
+            <section className="bg-white dark:bg-gray-900 rounded-xl shadow p-6 flex flex-col overflow-hidden h-full border border-gray-200 dark:border-gray-800">
+              <div className="flex justify-between items-center mb-4">
+                <h2 className="font-semibold text-lg">Relatório Gerado</h2>
                 <div className="flex gap-2">
-                  <button
-                    onClick={baixarPDF}
-                    disabled={!resultado}
-                    className="text-sm text-blue-600 dark:text-blue-400 flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <Download className="w-4 h-4" /> PDF
+                  <button onClick={() => window.open(`${API_BASE}/download_relatorio?session_id=${sessionId}&format=pdf`)} disabled={!resultado} className="flex items-center gap-1 text-sm text-red-600 hover:bg-red-50 p-1 rounded disabled:opacity-50 transition-colors">
+                    <Download size={16}/> PDF
                   </button>
-                  <button
-                    onClick={baixarDOCX}
-                    disabled={!resultado}
-                    className="text-sm text-blue-600 dark:text-blue-400 flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <Download className="w-4 h-4" /> DOCX
+                  <button onClick={() => window.open(`${API_BASE}/download_relatorio?session_id=${sessionId}&format=docx`)} disabled={!resultado} className="flex items-center gap-1 text-sm text-blue-600 hover:bg-blue-50 p-1 rounded disabled:opacity-50 transition-colors">
+                    <Download size={16}/> DOCX
                   </button>
                 </div>
               </div>
-              
-              {usandoBackup && (
-                <div className="mb-2 p-2 text-sm bg-yellow-100 text-yellow-800 rounded">
-                  ⚠️ Resultado gerado com fontes alternativas (backup).
-                </div>
-              )}
+
               {fontesFalharam.length > 0 && (
-                <div className="mb-2 p-2 text-sm bg-red-100 text-red-800 rounded">
-                  ❌ Algumas fontes falharam: {fontesFalharam.join(", ")}
+                <div className="mb-2 p-2 text-sm bg-red-100 text-red-800 rounded border border-red-200">
+                  ❌ Erro ao acessar: {fontesFalharam.join(", ")}
                 </div>
               )}
-              
-              <div className="flex-1 prose dark:prose-invert max-w-none p-4 bg-gray-50 dark:bg-gray-800 rounded-lg overflow-y-auto">
+
+              {/* RESULTADO COM RENDERIZAÇÃO ESTILIZADA FORÇADA */}
+              <div className="flex-1 overflow-y-auto rounded-lg p-4 bg-gray-50 dark:bg-gray-800 custom-scrollbar border border-gray-200 dark:border-gray-700">
                 {resultado ? (
-                  <ReactMarkdown remarkPlugins={[remarkGfm as any]}>
+                  <ReactMarkdown 
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      // TÍTULOS
+                      h1: ({node, ...props}) => <h1 className="text-2xl font-extrabold mt-8 mb-4 pb-2 border-b-2 border-gray-200 dark:border-gray-600 text-blue-800 dark:text-blue-300" {...props} />,
+                      h2: ({node, ...props}) => <h2 className="text-xl font-bold mt-6 mb-3 text-indigo-700 dark:text-indigo-400" {...props} />,
+                      h3: ({node, ...props}) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800 dark:text-gray-200" {...props} />,
+                      
+                      // TEXTO
+                      p: ({node, ...props}) => <p className="mb-3 leading-relaxed text-gray-700 dark:text-gray-300" {...props} />,
+                      strong: ({node, ...props}) => <strong className="font-bold text-gray-900 dark:text-white" {...props} />,
+                      
+                      // LISTAS
+                      ul: ({node, ...props}) => <ul className="list-disc pl-6 mb-4 space-y-1 marker:text-blue-500" {...props} />,
+                      ol: ({node, ...props}) => <ol className="list-decimal pl-6 mb-4 space-y-1 marker:font-bold" {...props} />,
+                      li: ({node, ...props}) => <li className="pl-1 text-gray-700 dark:text-gray-300" {...props} />,
+                      
+                      // TABELAS (Estilo visualmente distinto)
+                      table: ({node, ...props}) => (
+                        <div className="overflow-x-auto my-6 rounded-lg border border-gray-300 dark:border-gray-600 shadow-sm">
+                          <table className="w-full text-sm text-left" {...props} />
+                        </div>
+                      ),
+                      thead: ({node, ...props}) => <thead className="bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 uppercase text-xs font-bold" {...props} />,
+                      tbody: ({node, ...props}) => <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700" {...props} />,
+                      tr: ({node, ...props}) => <tr className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors" {...props} />,
+                      th: ({node, ...props}) => <th className="px-4 py-3 tracking-wider border-b dark:border-gray-600" {...props} />,
+                      td: ({node, ...props}) => <td className="px-4 py-3 whitespace-pre-wrap leading-snug border-r last:border-r-0 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300" {...props} />,
+                      
+                      // CITAÇÕES E DIVISORES
+                      hr: ({node, ...props}) => <hr className="my-8 border-gray-300 dark:border-gray-600 border-dashed" {...props} />,
+                      blockquote: ({node, ...props}) => <blockquote className="border-l-4 border-blue-500 pl-4 italic bg-blue-50 dark:bg-blue-900/20 py-2 pr-2 rounded-r my-4 text-gray-600 dark:text-gray-400" {...props} />,
+                    }}
+                  >
                     {resultado}
                   </ReactMarkdown>
                 ) : (
-                  <div className="text-sm text-gray-500 dark:text-gray-400">
-                    Resultado aparecerá aqui...
+                  <div className="h-full flex flex-col items-center justify-center text-gray-400">
+                    <Shield size={48} className="mb-4 opacity-20"/>
+                    <p>Preencha o formulário e inicie a avaliação.</p>
                   </div>
                 )}
               </div>
             </section>
 
-            <section className="bg-white dark:bg-gray-900 rounded-2xl shadow p-6 flex flex-col space-y-4 lg:col-span-2">
-              <h2 className="text-lg font-semibold flex items-center gap-2">
-                <MessageSquare className="w-5 h-5" /> Chat sobre a Avaliação
-              </h2>
-              <div className="flex-1 min-h-[300px] p-4 bg-gray-50 dark:bg-gray-800 rounded-lg overflow-y-auto space-y-3">
-                {chatMessages.length === 0 && (
-                  <div className="text-sm text-gray-500 text-center py-8">
-                    Faça perguntas sobre a avaliação realizada
-                  </div>
-                )}
-                {chatMessages.map((m, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    <div
-                      className={`p-3 rounded-lg max-w-[80%] ${
-                        m.role === "user"
-                          ? "bg-blue-600 text-white"
-                          : "bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                      }`}
-                    >
-                      <ReactMarkdown remarkPlugins={[remarkGfm as any]}>
-                        {m.content}
-                      </ReactMarkdown>
-                    </div>
-                  </div>
-                ))}
-                {chatLoading && (
-                  <div className="flex justify-start">
-                    <div className="p-3 rounded-lg bg-gray-200 dark:bg-gray-700">
-                      <div className="flex gap-1">
-                        <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce" />
-                        <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce delay-100" />
-                        <div className="w-2 h-2 bg-gray-500 rounded-full animate-bounce delay-200" />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <input
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && !chatLoading && handleSendChat()}
-                  disabled={chatLoading || !resultado}
-                  className="flex-1 rounded-lg px-3 py-2 border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 disabled:opacity-50"
-                  placeholder={resultado ? "Digite sua pergunta..." : "Realize uma avaliação primeiro"}
-                />
-                <button
-                  onClick={handleSendChat}
-                  disabled={chatLoading || !resultado || !chatInput.trim()}
-                  className="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 disabled:opacity-50"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </div>
-            </section>
           </main>
         </div>
       </div>

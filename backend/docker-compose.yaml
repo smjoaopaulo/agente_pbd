@@ -1,0 +1,12 @@
+version: '3.8'
+services:
+  ai-agent-api:
+    build: .
+    container_name: ai_eval_api
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./temp_data:/tmp/ai_privacy_evaluations
+    restart: always

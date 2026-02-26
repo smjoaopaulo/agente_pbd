@@ -21,6 +21,8 @@ logger = logging.getLogger("api_avaliacao")
 USE_PROXY = os.getenv("USE_PROXY", "false").strip().lower() in {"1", "true", "yes", "on"}
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o")
+MODEL = os.getenv("MODEL", MODEL_NAME)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx", ".txt"}

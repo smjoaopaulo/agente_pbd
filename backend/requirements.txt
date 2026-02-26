@@ -11,8 +11,17 @@ passlib[bcrypt]
 python-docx
 reportlab
 pymupdf
+<<<<<<< HEAD
 langchain==0.2.16
 langchain-community==0.2.16
 langchain-openai==0.1.25
 langchain-text-splitters==0.2.4
 beautifulsoup4
+=======
+langchain>=0.3.0
+langchain-community
+langchain-openai
+langchain-community
+langchain-openai
+langchain-text-splitters
+>>>>>>> f9371af2f56c330be87adf1b4ed918185169b4d7

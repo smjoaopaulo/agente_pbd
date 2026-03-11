@@ -95,8 +95,15 @@ def ensure_client_or_raise():
             detail="Serviço de IA indisponível."
         )
 
-def get_client():
-    return client
+def is_ai_ready():
+    """Retorna se o cliente de IA foi inicializado com sucesso"""
+    global ai_initialized
+    return ai_initialized
 
 def get_model():
-    return MODEL
+    """Retorna o nome do modelo sendo utilizado""" 
+    global MODEL
+    return MODEL if MODEL else "Não inicializado"
+
+def get_client():
+    return client

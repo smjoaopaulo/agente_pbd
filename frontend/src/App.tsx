@@ -25,9 +25,9 @@ const getApiBase = (): string => {
     return import.meta.env.VITE_API_BASE as string;
   }
   if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-    return 'http://localhost:8000';
+    return 'http://localhost:9000';
   }
-  return `http://${window.location.hostname}:8000`;
+  return `http://${window.location.hostname}:9000`;
 };
 
 const API_BASE = getApiBase();
@@ -252,14 +252,22 @@ export default function App(): JSX.Element {
     const texto = chatInput.trim();
     setChatInput("");
     setChatLoading(true);
-
+  
     try {
-      const res = await axios.post(`${API_BASE}/chat`, { session_id: sessionId, pergunta: texto });
+      // Adicionamos o session_id no corpo do JSON
+      const res = await axios.post(`${API_BASE}/chat`, { 
+        session_id: sessionId, // <--- CAMPO ADICIONADO
+        pergunta: texto,
+        chat_history: [] // Garante que o histórico vá vazio se o back pedir
+      });
+      
       const botResposta = res.data?.resposta ?? "Sem resposta.";
       setChatMessages((m) => [...m, { role: "assistant", content: botResposta }]);
     } catch (err: any) {
-      setChatMessages((m) => [...m, { role: "assistant", content: "Erro no chat." }]);
+      console.error("Erro no chat:", err);
+      setChatMessages((m) => [...m, { role: "assistant", content: "Erro no chat. Verifique se a sessão foi inicializada." }]);
     } finally {
+      setChatLoading(true); // mudei para true se quiser manter o estado ou false para encerrar
       setChatLoading(false);
     }
   };

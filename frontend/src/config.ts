@@ -7,7 +7,7 @@ export interface FileValidation {
 // Configurações da aplicação
 export const APP_CONFIG = {
   // URLs da API
-  API_BASE_URL: import.meta.env.VITE_API_URL || 'http://localhost:8000',
+  API_BASE_URL: import.meta.env.VITE_API_URL || 'http://localhost:8080',
   
   // Configurações de arquivo
   MAX_FILE_SIZE: 10 * 1024 * 1024, // 10MB

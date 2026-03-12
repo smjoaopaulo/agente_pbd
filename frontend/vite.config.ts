@@ -11,7 +11,9 @@ export default defineConfig({
   preview: {
     host: true,
     port: 5173,
-    // Esta é a linha que resolve o erro "Blocked request"
-    allowedHosts: ['agente-front-production.up.railway.app', '.up.railway.app']
+    allowedHosts: [
+      'agente-front-production.up.railway.app', 
+      '.up.railway.app' // Isso libera qualquer subdomínio do Railway
+    ]
   }
 })

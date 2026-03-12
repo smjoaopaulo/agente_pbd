@@ -19,15 +19,17 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-// Função para detectar a URL da API
 const getApiBase = (): string => {
+  // 1. Sempre prioriza a variável do Railway
   if (import.meta.env.VITE_API_BASE) {
     return import.meta.env.VITE_API_BASE as string;
   }
+  // 2. Fallback apenas para desenvolvimento local
   if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-    return 'http://localhost:9000';
+    return 'http://localhost:8000'; // Ajuste para a porta real do seu back local
   }
-  return `http://${window.location.hostname}:9000`;
+  // 3. Fallback de segurança (pode ser o link direto do seu back production)
+  return 'https://agentepbd-production.up.railway.app';
 };
 
 const API_BASE = getApiBase();

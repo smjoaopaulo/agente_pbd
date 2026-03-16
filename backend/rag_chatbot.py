@@ -176,8 +176,8 @@ def criar_chatbot(fontes: list[str], textos_arquivos: list[str]):
         return None
 
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=2000,
-        chunk_overlap=200
+        chunk_size=1000,
+        chunk_overlap=100
     )
 
     chunks = splitter.split_documents(docs)
@@ -227,10 +227,12 @@ Resposta:
 
     llm = ChatOpenAI(
         temperature=0.0,
-        model_name="gemini-2.5-flash",
+        model_name="gpt-4o", 
         openai_api_key=OPENAI_API_KEY,
         openai_api_base=base_url,
-        http_client=http_client
+        http_client=http_client,
+        max_retries=2,
+        request_timeout=60.0 # Adicionado para evitar que o chat 'trave' eternamente
     )
 
     qa_chain = RetrievalQA.from_chain_type(

@@ -140,7 +140,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         MAX_OUTPUT_TOKENS = 12000 
         
         if USE_PROXY or "gpt" in model or "gemini" in model:
-            response = client.chat.completions.create(
+            response = await client.chat.completions.create( # <--- CORRIGIDO
                 model=model, 
                 messages=historico, 
                 max_tokens=MAX_OUTPUT_TOKENS,
@@ -148,7 +148,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
             )
             resultado = response.choices[0].message.content
         else:
-            response = client.messages.create(
+            response = await client.messages.create( # <--- CORRIGIDO (Caso use Claude)
                 model=model, 
                 max_tokens=MAX_OUTPUT_TOKENS,
                 messages=historico[1:], 
@@ -208,12 +208,12 @@ async def chat(request: ChatRequest):
             sys_msg = "Assistente útil."
             # Lógica simplificada para chat direto
             if USE_PROXY or "gpt" in model or "gemini" in model:
-                resp = client.chat.completions.create(
+                resp = await client.chat.completions.create( # <--- CORRIGIDO
                     model=model, messages=msgs_recentes, max_tokens=1000
                 )
                 resposta_final = resp.choices[0].message.content
             else:
-                resp = client.messages.create(
+                resp = await client.messages.create( # <--- CORRIGIDO
                     model=model, messages=msgs_recentes, system=sys_msg, max_tokens=1000
                 )
                 resposta_final = resp.content[0].text

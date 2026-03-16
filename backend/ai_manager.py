@@ -65,27 +65,29 @@ async def initialize_ai_client():
         ai_initialized = False
         return False
 
+# --- FUNÇÕES AUXILIARES DE ESTADO ---
+
 def ensure_client_or_raise():
-    """Verifica se o cliente IA está disponível e levanta erro se não estiver"""
+    """Verifica se o cliente IA está disponível e levanta erro 503 se não estiver"""
     global ai_initialized, client, MODEL
     if not ai_initialized or client is None or MODEL is None:
-        logger.error("Cliente IA não está inicializado!")
+        logger.error("❌ Tentativa de uso, mas o Cliente IA não está inicializado!")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, 
-            detail="Serviço de IA indisponível."
+            detail="Serviço de IA indisponível. Verifique as chaves e o proxy."
         )
 
 def is_ai_ready():
-    """Retorna se o cliente de IA foi inicializado com sucesso"""
+    """Retorna o status booleano da inicialização"""
     global ai_initialized
     return ai_initialized
 
 def get_model():
-    """Retorna o nome do modelo sendo utilizado""" 
+    """Retorna o nome do modelo ativo""" 
     global MODEL
     return MODEL if MODEL else "Não inicializado"
 
 def get_client():
-    """Retorna o cliente atual (pode ser OpenAI ou AsyncOpenAI)"""
+    """Retorna a instância do cliente (OpenAI ou AsyncOpenAI)"""
     global client
     return client

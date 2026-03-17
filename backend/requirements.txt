@@ -15,3 +15,4 @@ reportlab
 python-multipart
 beautifulsoup4
 playwright
+readability-lxml

@@ -16,6 +16,11 @@ try:
 except Exception:  # pragma: no cover
     sync_playwright = None
 
+try:
+    from readability import Document as ReadabilityDocument  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
+    ReadabilityDocument = None
+
 from langchain_community.document_loaders import WebBaseLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import OpenAIEmbeddings, ChatOpenAI
@@ -123,6 +128,25 @@ def extrair_docx(content_bytes):
 # ==========================================
 
 def _html_para_texto(html: str) -> str:
+    if not html:
+        return ""
+
+    # 1) Melhor sinal: extrai "conteúdo principal" (remove navegação/rodapés)
+    if ReadabilityDocument is not None and BeautifulSoup is not None:
+        try:
+            doc = ReadabilityDocument(html)
+            main_html = doc.summary(html_partial=True) or ""
+            soup_main = BeautifulSoup(main_html, "html.parser")
+            for tag in soup_main(["script", "style", "noscript"]):
+                tag.decompose()
+            main_txt = soup_main.get_text(separator="\n", strip=True)
+
+            # Se Readability falhar/der muito curto, cai no parser geral abaixo
+            if len(main_txt) >= 200:
+                return main_txt
+        except Exception:
+            pass
+
     if BeautifulSoup is None:
         return ""
     soup = BeautifulSoup(html, "html.parser")

@@ -193,8 +193,13 @@ def criar_chatbot(fontes: list[str], textos_arquivos: list[str]):
     )
 
     try:
+        # Cria o banco de dados vetorial (Apenas uma vez)
+        # O embeddings já contém o http_client necessário para o proxy TOTVS
         vectorstore = FAISS.from_documents(chunks, embeddings)
+        
+        # Define o recuperador (retriever) para buscar os 5 pedaços mais relevantes
         retriever = vectorstore.as_retriever(search_kwargs={"k": 5})
+        
     except Exception as e:
         logger.error(f"Erro VectorStore: {e}")
         return None

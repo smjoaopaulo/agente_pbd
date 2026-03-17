@@ -122,25 +122,39 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     
     background_tasks.add_task(cleanup_old_sessions)
     
-    # 🟢 RECUPERA O CONTEÚDO DO ARQUIVO DA SESSÃO
+    # 1. Recupera o conteúdo de arquivos já subidos via upload
     dados_sessao = sessions_data.get(request.session_id, {})
-    conteudo_arquivo = dados_sessao.get("conteudo_arquivo", "")
-    
-    # Passa o conteúdo do arquivo para o prompt
-    prompt = gerar_prompt_avaliacao(request.nome_solucao, request.fontes, conteudo_arquivo)
+    conteudo_acumulado = dados_sessao.get("conteudo_arquivo", "")
+
+    # 2. Extração dinâmica das URLs (Salesbud, etc) via Playwright
+    if request.fontes:
+        logger.info(f"🌐 Extraindo conteúdo das URLs: {request.fontes}")
+        try:
+            # carregar_fontes_web_paginadas já aplica limpar_texto_para_ia internamente
+            from rag_chatbot import carregar_fontes_web_paginadas 
+            docs_web = carregar_fontes_web_paginadas(request.fontes)
+            texto_web = "\n\n".join([d.page_content for d in docs_web])
+            
+            if texto_web:
+                conteudo_acumulado += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_web}"
+        except Exception as e:
+            logger.error(f"Erro ao extrair links no fluxo de avaliação: {e}")
+
+    # 3. Montagem do prompt com TODAS as fontes (Arquivos + Web)
+    prompt = gerar_prompt_avaliacao(request.nome_solucao, request.fontes, conteudo_acumulado)
     
     historico = historico_conversas.setdefault(request.session_id, [])
     if not historico:
         historico.append({"role": "system", "content": "Você é um auditor sênior de privacidade e IA. Suas respostas são completas, técnicas e extensas."})
+    
     historico.append({"role": "user", "content": prompt})
     
     try:
         logger.info(f"🤖 Enviando requisição para {model}...")
-        
         MAX_OUTPUT_TOKENS = 12000 
         
         if USE_PROXY or "gpt" in model or "gemini" in model:
-            response = await client.chat.completions.create( # <--- CORRIGIDO
+            response = await client.chat.completions.create(
                 model=model, 
                 messages=historico, 
                 max_tokens=MAX_OUTPUT_TOKENS,
@@ -148,7 +162,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
             )
             resultado = response.choices[0].message.content
         else:
-            response = await client.messages.create( # <--- CORRIGIDO (Caso use Claude)
+            response = await client.messages.create(
                 model=model, 
                 max_tokens=MAX_OUTPUT_TOKENS,
                 messages=historico[1:], 
@@ -161,6 +175,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         logger.error(f"Erro IA: {e}")
         raise HTTPException(status_code=502, detail=f"Erro na geração da IA: {str(e)}")
 
+    # Salva no histórico para o chat posterior
     historico.append({"role": "assistant", "content": resultado})
     
     save_session_data(request.session_id, {
@@ -169,11 +184,12 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         "fontes_originais": request.fontes
     })
     
-    # Tenta criar o RAG (reforço)
+    # 4. Criação do RAG para perguntas de chat (Reforço)
     try:
+        # CORRIGIDO: Usando conteudo_acumulado em vez de conteudo_arquivo
         textos = [resultado] + request.fontes
-        if conteudo_arquivo:
-            textos.append(conteudo_arquivo)
+        if conteudo_acumulado:
+            textos.append(conteudo_acumulado)
             
         chain = criar_chatbot(fontes=[], textos_arquivos=textos)
         if chain:
@@ -181,9 +197,11 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     except Exception as e:
         logger.warning(f"RAG falhou: {e}")
 
+    # Retorno final do endpoint
     return AvaliacaoResponse(
-        resultado=resultado, session_id=request.session_id, timestamp=datetime.now()
-    )
+        resultado=resultado, 
+        session_id=request.session_id, 
+        timestamp=datetime.now())
 
 @router.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):

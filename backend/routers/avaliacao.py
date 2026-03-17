@@ -122,26 +122,26 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     
     background_tasks.add_task(cleanup_old_sessions)
     
-    # 1. Recupera o conteúdo de arquivos já subidos via upload
+    # 1. Recupera o que já foi subido (PDFs)
     dados_sessao = sessions_data.get(request.session_id, {})
-    conteudo_acumulado = dados_sessao.get("conteudo_arquivo", "")
+    conteudo_contexto = dados_sessao.get("conteudo_arquivo", "")
 
-    # 2. Extração dinâmica das URLs (Salesbud, etc) via Playwright
+    # 2. FORÇA a extração dos links AGORA para injetar no Prompt
     if request.fontes:
-        logger.info(f"🌐 Extraindo conteúdo das URLs: {request.fontes}")
-        try:
-            # carregar_fontes_web_paginadas já aplica limpar_texto_para_ia internamente
-            from rag_chatbot import carregar_fontes_web_paginadas 
-            docs_web = carregar_fontes_web_paginadas(request.fontes)
-            texto_web = "\n\n".join([d.page_content for d in docs_web])
-            
-            if texto_web:
-                conteudo_acumulado += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_web}"
-        except Exception as e:
-            logger.error(f"Erro ao extrair links no fluxo de avaliação: {e}")
+        from rag_chatbot import carregar_fontes_web_paginadas
+        logger.info(f"🌐 Iniciando extração profunda de: {request.fontes}")
+        
+        docs_extraidos = carregar_fontes_web_paginadas(request.fontes)
+        texto_da_web = "\n\n".join([d.page_content for d in docs_extraidos])
+        
+        if texto_da_web:
+            # Injeta o texto da Salesbud no contexto que vai para a IA
+            conteudo_contexto += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_da_web}"
+        else:
+            logger.error("❌ Falha crítica: Playwright não extraiu texto da URL.")
 
-    # 3. Montagem do prompt com TODAS as fontes (Arquivos + Web)
-    prompt = gerar_prompt_avaliacao(request.nome_solucao, request.fontes, conteudo_acumulado)
+    # 3. Envia para o prompt (Agora com o texto da Salesbud incluso!)
+    prompt = gerar_prompt_avaliacao(request.nome_solucao, request.fontes, conteudo_contexto)
     
     historico = historico_conversas.setdefault(request.session_id, [])
     if not historico:

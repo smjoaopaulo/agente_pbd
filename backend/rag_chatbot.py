@@ -7,19 +7,15 @@ import re
 import unicodedata
 
 try:
-    from bs4 import BeautifulSoup  # type: ignore[import-not-found]
+    from bs4 import BeautifulSoup, SoupStrainer  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover
     BeautifulSoup = None
+    SoupStrainer = None
 
 try:
     from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover
     sync_playwright = None
-
-try:
-    from readability import Document as ReadabilityDocument  # type: ignore[import-not-found]
-except Exception:  # pragma: no cover
-    ReadabilityDocument = None
 
 from langchain_community.document_loaders import WebBaseLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -38,8 +34,8 @@ from config import OPENAI_API_KEY, USE_PROXY, logger
 
 def limpar_texto_para_ia(texto_bruto: str) -> str:
     """
-    Remove ruídos como '--- PAGE X ---' e '' para padronizar
-    a entrada da IA, garantindo resultados iguais para PDF e Web.
+    Remove ruídos específicos de parsers (tags de fonte e página) 
+    e normaliza o texto para garantir paridade entre PDF e Web.
     """
     if not texto_bruto:
         return ""
@@ -47,24 +43,26 @@ def limpar_texto_para_ia(texto_bruto: str) -> str:
     # 1. Remove marcadores de página (ex: --- PAGE 1 ---)
     texto = re.sub(r'--- PAGE \d+ ---', '', texto_bruto)
 
-    # 2. Remove marcadores de fonte específicos do parser (ex: "\")
+    # 2. CORREÇÃO: Remove marcadores de fonte (ex: ) 
+    # Essencial para unificar a leitura da Salesbud entre PDF e Link
     texto = re.sub(r'\\', '', texto)
 
-    # 3. Normaliza caracteres Unicode (limpa acentos e símbolos)
+    # 3. Remove barras invertidas literais de forma segura (sem quebrar a regex)
+    texto = texto.replace('\\', '')
+
+    # 4. Normaliza caracteres Unicode (Ex: transforma 'nº' e símbolos legais em texto limpo)
     texto = unicodedata.normalize('NFKC', texto)
 
-    # 4. Transforma em fluxo contínuo para evitar quebras no meio de frases importantes
+    # 5. Transforma em fluxo contínuo para evitar quebras no meio de termos técnicos
     texto = " ".join(texto.split())
 
     return texto.strip()
 
 def extrair_texto_arquivo(arquivo):
-    """Lê o arquivo, extrai o texto por formato e aplica a limpeza final."""
     try:
         filename = arquivo.filename.lower()
         logger.info(f"📂 Processando arquivo: {filename}")
 
-        # Garante a leitura dos bytes independente do estado do buffer
         try:
             arquivo.file.seek(0)
             content = arquivo.file.read()
@@ -80,18 +78,9 @@ def extrair_texto_arquivo(arquivo):
         elif filename.endswith(".txt"):
             texto_extraido = content.decode("utf-8", errors="ignore")
         else:
-            logger.warning(f"⚠️ Formato não suportado: {filename}")
             return ""
 
-        # Aplicação da limpeza automática para converter em texto puro
-        texto_limpo = limpar_texto_para_ia(texto_extraido)
-
-        if not texto_limpo or len(texto_limpo) < 50:
-            logger.error(f"🚨 Texto de {filename} insuficiente ou vazio.")
-            return ""
-
-        logger.info(f"✅ SUCESSO: {len(texto_limpo)} caracteres normalizados.")
-        return texto_limpo
+        return limpar_texto_para_ia(texto_extraido)
 
     except Exception as e:
         logger.error(f"❌ Erro fatal na extração: {e}")
@@ -124,177 +113,52 @@ def extrair_docx(content_bytes):
     return "\n".join(full_text)
 
 # ==========================================
-# EXTRAÇÃO WEB (com paginação)
+# EXTRAÇÃO WEB AVANÇADA
 # ==========================================
 
-def _html_para_texto(html: str) -> str:
-    if not html:
-        return ""
-
-    # 1) Melhor sinal: extrai "conteúdo principal" (remove navegação/rodapés)
-    if ReadabilityDocument is not None and BeautifulSoup is not None:
-        try:
-            doc = ReadabilityDocument(html)
-            main_html = doc.summary(html_partial=True) or ""
-            soup_main = BeautifulSoup(main_html, "html.parser")
-            for tag in soup_main(["script", "style", "noscript"]):
-                tag.decompose()
-            main_txt = soup_main.get_text(separator="\n", strip=True)
-
-            # Se Readability falhar/der muito curto, cai no parser geral abaixo
-            if len(main_txt) >= 200:
-                return main_txt
-        except Exception:
-            pass
-
-    if BeautifulSoup is None:
-        return ""
-    soup = BeautifulSoup(html, "html.parser")
-    for tag in soup(["script", "style", "noscript"]):
-        tag.decompose()
-
-    full = soup.get_text(separator="\n", strip=True)
-
-    # Tenta privilegiar a área principal quando existir, mas sem perder conteúdo
-    main = soup.find("main") or soup.find("article") or soup.body
-    main_txt = main.get_text(separator="\n", strip=True) if main else ""
-
-    # Se o "main" estiver curto demais (sites com layout estranho), usa o full
-    if len(main_txt) < 0.6 * len(full):
-        return full
-    return main_txt
-
-
-def _fetch_html_playwright(url: str, timeout_s: float) -> str:
+def _fetch_html_playwright(url: str, timeout_s: float = 30) -> str:
+    """Carrega o HTML renderizado via JavaScript (essencial para Salesbud)"""
     if sync_playwright is None:
         return ""
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
+            # Espera o carregamento total da rede para pegar o texto da política
             page.goto(url, wait_until="networkidle", timeout=int(timeout_s * 1000))
             html = page.content()
             browser.close()
             return html or ""
     except Exception as e:
-        logger.error(f"Erro Playwright ao carregar {url}: {e}")
+        logger.error(f"Erro Playwright: {e}")
         return ""
 
-
-def _extrair_proximo_link(html: str, base_url: str) -> str | None:
-    if BeautifulSoup is None:
-        return None
-    soup = BeautifulSoup(html, "html.parser")
-
-    # 1) Padrão HTML de paginação
-    link = soup.find("link", attrs={"rel": lambda v: v and "next" in (v if isinstance(v, list) else [v])})
-    if link and link.get("href"):
-        return urljoin(base_url, link["href"])
-
-    # 2) Padrões comuns em <a>
-    candidatos = []
-    for a in soup.find_all("a", href=True):
-        txt = (a.get_text(" ", strip=True) or "").lower()
-        rel = a.get("rel") or []
-        rel_list = rel if isinstance(rel, list) else [rel]
-        if any(r.lower() == "next" for r in rel_list):
-            candidatos.append(a["href"])
-            continue
-        if txt in {"next", "próximo", "proximo", "seguinte"}:
-            candidatos.append(a["href"])
-            continue
-        if ("next" in txt) or ("próxim" in txt) or ("seguinte" in txt):
-            candidatos.append(a["href"])
-
-    for href in candidatos:
-        prox = urljoin(base_url, href)
-        if prox and prox != base_url:
-            return prox
-
-    return None
-
-
-def carregar_fontes_web_paginadas(
-    fontes: list[str],
-    *,
-    max_paginas_por_fonte: int = 10,
-    timeout_s: float = 30.0,
-    min_chars_por_pagina: int = 800,
-) -> list[Document]:
-    """
-    Carrega conteúdo web e segue paginação (rel=next / "próximo"/"next") com limites.
-    Retorna 1 Document por página encontrada.
-    """
-    if not fontes:
-        return []
-
-    if BeautifulSoup is None:
-        # Fallback: mantém compatibilidade mesmo sem bs4 instalado (sem paginação)
-        try:
-            loader = WebBaseLoader(fontes)
-            web_docs = loader.load()
-            for d in web_docs:
-                d.page_content = limpar_texto_para_ia(d.page_content)
-            return web_docs
-        except Exception as e:
-            logger.error(f"Erro WebBaseLoader (fallback): {e}")
-            return []
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) rag-chatbot/1.0",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    }
-
-    docs: list[Document] = []
-    with httpx.Client(headers=headers, follow_redirects=True, timeout=timeout_s, verify=False) as client:
-        for url_inicial in fontes:
-            visitadas: set[str] = set()
-            url_atual = url_inicial
-
-            for _ in range(max_paginas_por_fonte):
-                if not url_atual or url_atual in visitadas:
-                    break
-
-                visitadas.add(url_atual)
-                try:
-                    resp = client.get(url_atual)
-                    resp.raise_for_status()
-                except Exception as e:
-                    logger.error(f"Erro ao carregar URL {url_atual}: {e}")
-                    break
-
-                content_type = (resp.headers.get("content-type") or "").lower()
-                if "application/pdf" in content_type or urlparse(url_atual).path.lower().endswith(".pdf"):
-                    try:
-                        texto_pdf = extrair_pdf(resp.content)
-                        texto_pdf = limpar_texto_para_ia(texto_pdf)
-                        if texto_pdf and len(texto_pdf) > 50:
-                            docs.append(Document(page_content=texto_pdf, metadata={"source": url_inicial, "page_url": url_atual}))
-                    except Exception as e:
-                        logger.error(f"Erro ao extrair PDF da URL {url_atual}: {e}")
-                    break
-
-                html = resp.text or ""
-                texto = limpar_texto_para_ia(_html_para_texto(html))
-
-                # Fallback para páginas com muito conteúdo renderizado via JS
-                if len(texto) < min_chars_por_pagina:
-                    html_dyn = _fetch_html_playwright(url_atual, timeout_s=timeout_s)
-                    if html_dyn:
-                        texto_dyn = limpar_texto_para_ia(_html_para_texto(html_dyn))
-                        if len(texto_dyn) > len(texto):
-                            texto = texto_dyn
-
-                if texto and len(texto) > 50:
-                    docs.append(Document(page_content=texto, metadata={"source": url_inicial, "page_url": url_atual}))
-
-                prox = _extrair_proximo_link(html, url_atual)
-                url_atual = prox
-
+def carregar_fontes_web_paginadas(fontes: list[str]) -> list[Document]:
+    docs = []
+    for url in fontes:
+        logger.info(f"🌐 Extraindo conteúdo dinâmico de: {url}")
+        
+        # Forçamos o Playwright para garantir que o conteúdo dinâmico da Salesbud seja lido
+        html = _fetch_html_playwright(url)
+        
+        if html and BeautifulSoup:
+            soup = BeautifulSoup(html, "html.parser")
+            # Remove lixo de navegação
+            for tag in soup(["script", "style", "nav", "footer", "header"]):
+                tag.decompose()
+            
+            # Foca na área de conteúdo
+            main_content = soup.find("main") or soup.find("article") or soup.body
+            texto_puro = main_content.get_text(separator=" ", strip=True) if main_content else ""
+            
+            texto_limpo = limpar_texto_para_ia(texto_puro)
+            if len(texto_limpo) > 100:
+                docs.append(Document(page_content=texto_limpo, metadata={"source": url}))
+                
     return docs
 
 # ==========================================
-# RAG E CONFIGURAÇÕES DE IA
+# MOTOR RAG
 # ==========================================
 
 def get_proxy_base_url():
@@ -303,24 +167,18 @@ def get_proxy_base_url():
 def criar_chatbot(fontes: list[str], textos_arquivos: list[str]):
     docs = []
     
-    # Processamento de fontes Web
     if fontes:
-        try:
-            web_docs = carregar_fontes_web_paginadas(fontes)
-            docs.extend(web_docs)
-        except Exception as e:
-            logger.error(f"Erro ao carregar fontes web paginadas: {e}")
+        docs.extend(carregar_fontes_web_paginadas(fontes))
 
-    # Processamento de textos de arquivos (já limpos na extração)
     for texto in textos_arquivos:
         if texto and len(texto.strip()) > 50:
-            docs.append(Document(page_content=texto))
+            docs.append(Document(page_content=limpar_texto_para_ia(texto)))
 
     if not docs:
         return None
 
-    # Divisão do texto em pedaços menores para busca precisa
-    splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
+    # AJUSTE: Aumentamos o chunk_size para não quebrar tabelas de subprocessadores
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1500, chunk_overlap=200)
     chunks = splitter.split_documents(docs)
     
     base_url = get_proxy_base_url()
@@ -341,8 +199,8 @@ def criar_chatbot(fontes: list[str], textos_arquivos: list[str]):
         logger.error(f"Erro VectorStore: {e}")
         return None
 
-    prompt_template = """Você é um assistente de auditoria de privacidade.
-Use apenas o contexto abaixo para responder. Se a informação não estiver no contexto diga que não encontrou.
+    prompt_template = """Você é um assistente sênior de auditoria de privacidade.
+Use EXCLUSIVAMENTE o contexto abaixo para responder. Se a informação não estiver lá, diga explicitamente que não identificou na documentação.
 
 Contexto:
 {context}
@@ -360,8 +218,7 @@ Resposta:"""
         openai_api_key=OPENAI_API_KEY,
         openai_api_base=base_url,
         http_client=http_client,
-        max_retries=2,
-        request_timeout=60.0
+        request_timeout=90.0
     )
 
     return RetrievalQA.from_chain_type(
@@ -373,16 +230,9 @@ Resposta:"""
     )
 
 def responder_qa_chain(qa_chain, pergunta: str):
-    """Executa a pergunta no motor RAG e retorna a resposta formatada."""
     try:
         resultado = qa_chain.invoke({"query": pergunta})
-        return {
-            "resposta": resultado.get("result"),
-            "fontes": []
-        }
+        return {"resposta": resultado.get("result"), "fontes": []}
     except Exception as e:
         logger.error(f"Erro RAG: {e}")
-        return {
-            "resposta": "Erro ao processar a pergunta no contexto fornecido.",
-            "fontes": []
-        }
+        return {"resposta": "Erro ao processar a pergunta.", "fontes": []}

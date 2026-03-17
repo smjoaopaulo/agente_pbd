@@ -6,6 +6,11 @@ import httpx
 import re 
 import unicodedata
 
+try:
+    from bs4 import BeautifulSoup  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
+    BeautifulSoup = None
+
 from langchain_community.document_loaders import WebBaseLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import OpenAIEmbeddings, ChatOpenAI
@@ -13,6 +18,7 @@ from langchain_community.vectorstores import FAISS
 from langchain.chains import RetrievalQA
 from langchain_core.documents import Document
 from langchain.prompts import PromptTemplate
+from urllib.parse import urljoin, urlparse
 
 from config import OPENAI_API_KEY, USE_PROXY, logger
 
@@ -108,6 +114,125 @@ def extrair_docx(content_bytes):
     return "\n".join(full_text)
 
 # ==========================================
+# EXTRAÇÃO WEB (com paginação)
+# ==========================================
+
+def _html_para_texto(html: str) -> str:
+    if BeautifulSoup is None:
+        return ""
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+
+    # Tenta privilegiar a área principal quando existir
+    main = soup.find("main") or soup.find("article") or soup.body
+    texto = main.get_text(separator="\n", strip=True) if main else soup.get_text(separator="\n", strip=True)
+    return texto
+
+
+def _extrair_proximo_link(html: str, base_url: str) -> str | None:
+    if BeautifulSoup is None:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 1) Padrão HTML de paginação
+    link = soup.find("link", attrs={"rel": lambda v: v and "next" in (v if isinstance(v, list) else [v])})
+    if link and link.get("href"):
+        return urljoin(base_url, link["href"])
+
+    # 2) Padrões comuns em <a>
+    candidatos = []
+    for a in soup.find_all("a", href=True):
+        txt = (a.get_text(" ", strip=True) or "").lower()
+        rel = a.get("rel") or []
+        rel_list = rel if isinstance(rel, list) else [rel]
+        if any(r.lower() == "next" for r in rel_list):
+            candidatos.append(a["href"])
+            continue
+        if txt in {"next", "próximo", "proximo", "seguinte"}:
+            candidatos.append(a["href"])
+            continue
+        if ("next" in txt) or ("próxim" in txt) or ("seguinte" in txt):
+            candidatos.append(a["href"])
+
+    for href in candidatos:
+        prox = urljoin(base_url, href)
+        if prox and prox != base_url:
+            return prox
+
+    return None
+
+
+def carregar_fontes_web_paginadas(
+    fontes: list[str],
+    *,
+    max_paginas_por_fonte: int = 10,
+    timeout_s: float = 30.0,
+) -> list[Document]:
+    """
+    Carrega conteúdo web e segue paginação (rel=next / "próximo"/"next") com limites.
+    Retorna 1 Document por página encontrada.
+    """
+    if not fontes:
+        return []
+
+    if BeautifulSoup is None:
+        # Fallback: mantém compatibilidade mesmo sem bs4 instalado (sem paginação)
+        try:
+            loader = WebBaseLoader(fontes)
+            web_docs = loader.load()
+            for d in web_docs:
+                d.page_content = limpar_texto_para_ia(d.page_content)
+            return web_docs
+        except Exception as e:
+            logger.error(f"Erro WebBaseLoader (fallback): {e}")
+            return []
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) rag-chatbot/1.0",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+
+    docs: list[Document] = []
+    with httpx.Client(headers=headers, follow_redirects=True, timeout=timeout_s, verify=False) as client:
+        for url_inicial in fontes:
+            visitadas: set[str] = set()
+            url_atual = url_inicial
+
+            for _ in range(max_paginas_por_fonte):
+                if not url_atual or url_atual in visitadas:
+                    break
+
+                visitadas.add(url_atual)
+                try:
+                    resp = client.get(url_atual)
+                    resp.raise_for_status()
+                except Exception as e:
+                    logger.error(f"Erro ao carregar URL {url_atual}: {e}")
+                    break
+
+                content_type = (resp.headers.get("content-type") or "").lower()
+                if "application/pdf" in content_type or urlparse(url_atual).path.lower().endswith(".pdf"):
+                    try:
+                        texto_pdf = extrair_pdf(resp.content)
+                        texto_pdf = limpar_texto_para_ia(texto_pdf)
+                        if texto_pdf and len(texto_pdf) > 50:
+                            docs.append(Document(page_content=texto_pdf, metadata={"source": url_inicial, "page_url": url_atual}))
+                    except Exception as e:
+                        logger.error(f"Erro ao extrair PDF da URL {url_atual}: {e}")
+                    break
+
+                html = resp.text or ""
+                texto = limpar_texto_para_ia(_html_para_texto(html))
+                if texto and len(texto) > 50:
+                    docs.append(Document(page_content=texto, metadata={"source": url_inicial, "page_url": url_atual}))
+
+                prox = _extrair_proximo_link(html, url_atual)
+                url_atual = prox
+
+    return docs
+
+# ==========================================
 # RAG E CONFIGURAÇÕES DE IA
 # ==========================================
 
@@ -120,14 +245,10 @@ def criar_chatbot(fontes: list[str], textos_arquivos: list[str]):
     # Processamento de fontes Web
     if fontes:
         try:
-            loader = WebBaseLoader(fontes)
-            web_docs = loader.load()
-            # Limpa o texto vindo da web para manter o padrão
-            for d in web_docs:
-                d.page_content = limpar_texto_para_ia(d.page_content)
-                docs.append(d)
+            web_docs = carregar_fontes_web_paginadas(fontes)
+            docs.extend(web_docs)
         except Exception as e:
-            logger.error(f"Erro WebBaseLoader: {e}")
+            logger.error(f"Erro ao carregar fontes web paginadas: {e}")
 
     # Processamento de textos de arquivos (já limpos na extração)
     for texto in textos_arquivos:

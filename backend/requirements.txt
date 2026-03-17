@@ -13,3 +13,4 @@ python-docx
 httpx
 reportlab
 python-multipart
+beautifulsoup4

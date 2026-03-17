@@ -1,18 +1,31 @@
+# Web Framework e Servidor
 fastapi
 uvicorn
+python-multipart
 
+# LangChain e IA
 langchain==0.1.20
 langchain-community==0.0.38
 langchain-openai==0.1.7
 langchain-text-splitters==0.0.1
+openai
 
-dotenv
+# Vetores e busca
 faiss-cpu
+tiktoken
+
+# Extração de Documentos (PDF, DOCX)
 pymupdf
 python-docx
-httpx
-reportlab
-python-multipart
-beautifulsoup4
+
+# Extração Web e Parsing (Essencial para Salesbud)
 playwright
+beautifulsoup4
 readability-lxml
+lxml
+html5lib
+httpx
+
+# Utilidades e Relatórios
+python-dotenv
+reportlab

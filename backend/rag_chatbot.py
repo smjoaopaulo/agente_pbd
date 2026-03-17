@@ -11,6 +11,11 @@ try:
 except Exception:  # pragma: no cover
     BeautifulSoup = None
 
+try:
+    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
+    sync_playwright = None
+
 from langchain_community.document_loaders import WebBaseLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_openai import OpenAIEmbeddings, ChatOpenAI
@@ -124,10 +129,32 @@ def _html_para_texto(html: str) -> str:
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
 
-    # Tenta privilegiar a área principal quando existir
+    full = soup.get_text(separator="\n", strip=True)
+
+    # Tenta privilegiar a área principal quando existir, mas sem perder conteúdo
     main = soup.find("main") or soup.find("article") or soup.body
-    texto = main.get_text(separator="\n", strip=True) if main else soup.get_text(separator="\n", strip=True)
-    return texto
+    main_txt = main.get_text(separator="\n", strip=True) if main else ""
+
+    # Se o "main" estiver curto demais (sites com layout estranho), usa o full
+    if len(main_txt) < 0.6 * len(full):
+        return full
+    return main_txt
+
+
+def _fetch_html_playwright(url: str, timeout_s: float) -> str:
+    if sync_playwright is None:
+        return ""
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(url, wait_until="networkidle", timeout=int(timeout_s * 1000))
+            html = page.content()
+            browser.close()
+            return html or ""
+    except Exception as e:
+        logger.error(f"Erro Playwright ao carregar {url}: {e}")
+        return ""
 
 
 def _extrair_proximo_link(html: str, base_url: str) -> str | None:
@@ -168,6 +195,7 @@ def carregar_fontes_web_paginadas(
     *,
     max_paginas_por_fonte: int = 10,
     timeout_s: float = 30.0,
+    min_chars_por_pagina: int = 800,
 ) -> list[Document]:
     """
     Carrega conteúdo web e segue paginação (rel=next / "próximo"/"next") com limites.
@@ -224,6 +252,15 @@ def carregar_fontes_web_paginadas(
 
                 html = resp.text or ""
                 texto = limpar_texto_para_ia(_html_para_texto(html))
+
+                # Fallback para páginas com muito conteúdo renderizado via JS
+                if len(texto) < min_chars_por_pagina:
+                    html_dyn = _fetch_html_playwright(url_atual, timeout_s=timeout_s)
+                    if html_dyn:
+                        texto_dyn = limpar_texto_para_ia(_html_para_texto(html_dyn))
+                        if len(texto_dyn) > len(texto):
+                            texto = texto_dyn
+
                 if texto and len(texto) > 50:
                     docs.append(Document(page_content=texto, metadata={"source": url_inicial, "page_url": url_atual}))
 

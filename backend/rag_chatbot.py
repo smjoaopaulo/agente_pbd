@@ -13,9 +13,9 @@ except Exception:  # pragma: no cover
     SoupStrainer = None
 
 try:
-    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
-except Exception:  # pragma: no cover
-    sync_playwright = None
+    from playwright.async_api import async_playwright # <--- Mudar para async_api
+except Exception:
+    async_playwright = None
 
 from langchain_community.document_loaders import WebBaseLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -116,38 +116,40 @@ def extrair_docx(content_bytes):
 # EXTRAÇÃO WEB AVANÇADA
 # ==========================================
 
-def _fetch_html_playwright(url: str, timeout_s: float = 30) -> str:
-    """Carrega o HTML renderizado via JavaScript (essencial para Salesbud)"""
-    if sync_playwright is None:
+async def _fetch_html_playwright(url: str, timeout_s: float = 30) -> str:
+    """Carrega o HTML renderizado via JavaScript usando a API assíncrona."""
+    if async_playwright is None:
         return ""
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-            # Espera o carregamento total da rede para pegar o texto da política
-            page.goto(url, wait_until="networkidle", timeout=int(timeout_s * 1000))
-            html = page.content()
-            browser.close()
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            page = await browser.new_page()
+            # O wait_until="networkidle" garante que o JS da Salesbud termine de carregar
+            await page.goto(url, wait_until="networkidle", timeout=int(timeout_s * 1000))
+            
+            # Pequena espera extra de segurança para renderização de texto legal
+            await page.wait_for_timeout(2000) 
+            
+            html = await page.content()
+            await browser.close()
             return html or ""
     except Exception as e:
         logger.error(f"Erro Playwright: {e}")
         return ""
 
-def carregar_fontes_web_paginadas(fontes: list[str]) -> list[Document]:
+async def carregar_fontes_web_paginadas(fontes: list[str]) -> list[Document]:
     docs = []
     for url in fontes:
         logger.info(f"🌐 Extraindo conteúdo dinâmico de: {url}")
         
-        # Forçamos o Playwright para garantir que o conteúdo dinâmico da Salesbud seja lido
-        html = _fetch_html_playwright(url)
+        # Agora usamos 'await'
+        html = await _fetch_html_playwright(url)
         
         if html and BeautifulSoup:
             soup = BeautifulSoup(html, "html.parser")
-            # Remove lixo de navegação
             for tag in soup(["script", "style", "nav", "footer", "header"]):
                 tag.decompose()
             
-            # Foca na área de conteúdo
             main_content = soup.find("main") or soup.find("article") or soup.body
             texto_puro = main_content.get_text(separator=" ", strip=True) if main_content else ""
             

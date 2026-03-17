@@ -128,17 +128,19 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
     # 2. FORÇA a extração dos links AGORA para injetar no Prompt
     if request.fontes:
-        from rag_chatbot import carregar_fontes_web_paginadas
-        logger.info(f"🌐 Iniciando extração profunda de: {request.fontes}")
-        
-        docs_extraidos = carregar_fontes_web_paginadas(request.fontes)
-        texto_da_web = "\n\n".join([d.page_content for d in docs_extraidos])
-        
-        if texto_da_web:
-            # Injeta o texto da Salesbud no contexto que vai para a IA
-            conteudo_contexto += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_da_web}"
-        else:
-            logger.error("❌ Falha crítica: Playwright não extraiu texto da URL.")
+        logger.info(f"🌐 Extraindo conteúdo das URLs: {request.fontes}")
+        try:
+            from rag_chatbot import carregar_fontes_web_paginadas 
+            # ADICIONE O AWAIT AQUI
+            docs_web = await carregar_fontes_web_paginadas(request.fontes)
+            texto_web = "\n\n".join([d.page_content for d in docs_web])
+            
+            if texto_web:
+                conteudo_acumulado += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_web}"
+            else:
+                logger.error("❌ Falha: Texto extraído da URL retornou vazio.")
+        except Exception as e:
+            logger.error(f"Erro ao extrair links: {e}")
 
     # 3. Envia para o prompt (Agora com o texto da Salesbud incluso!)
     prompt = gerar_prompt_avaliacao(request.nome_solucao, request.fontes, conteudo_contexto)

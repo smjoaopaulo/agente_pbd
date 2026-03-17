@@ -122,21 +122,21 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     
     background_tasks.add_task(cleanup_old_sessions)
     
-    # 1. Recupera o que já foi subido (PDFs)
+    # 1. Recupera o conteúdo de PDFs já subidos
     dados_sessao = sessions_data.get(request.session_id, {})
     conteudo_contexto = dados_sessao.get("conteudo_arquivo", "")
 
-    # 2. FORÇA a extração dos links AGORA para injetar no Prompt
+    # 2. Extração dinâmica das URLs (Salesbud) via Playwright Async
     if request.fontes:
         logger.info(f"🌐 Extraindo conteúdo das URLs: {request.fontes}")
         try:
             from rag_chatbot import carregar_fontes_web_paginadas 
-            # ADICIONE O AWAIT AQUI
             docs_web = await carregar_fontes_web_paginadas(request.fontes)
             texto_web = "\n\n".join([d.page_content for d in docs_web])
             
             if texto_web:
-                conteudo_acumulado += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_web}"
+                # CORREÇÃO: Usando o nome correto da variável
+                conteudo_contexto += f"\n\n### 🌐 CONTEÚDO EXTRAÍDO DOS LINKS:\n{texto_web}"
             else:
                 logger.error("❌ Falha: Texto extraído da URL retornou vazio.")
         except Exception as e:
@@ -188,22 +188,22 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     
     # 4. Criação do RAG para perguntas de chat (Reforço)
     try:
-        # CORRIGIDO: Usando conteudo_acumulado em vez de conteudo_arquivo
-        textos = [resultado] + request.fontes
-        if conteudo_acumulado:
-            textos.append(conteudo_acumulado)
+        # CORREÇÃO: Usando conteudo_contexto (que unifica PDF + Web)
+        textos_rag = [resultado] + request.fontes
+        if conteudo_contexto:
+            textos_rag.append(conteudo_contexto)
             
-        chain = criar_chatbot(fontes=[], textos_arquivos=textos)
+        chain = criar_chatbot(fontes=[], textos_arquivos=textos_rag)
         if chain:
             rag_chains[request.session_id] = chain
     except Exception as e:
         logger.warning(f"RAG falhou: {e}")
 
-    # Retorno final do endpoint
     return AvaliacaoResponse(
         resultado=resultado, 
         session_id=request.session_id, 
-        timestamp=datetime.now())
+        timestamp=datetime.now()
+    )
 
 @router.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):

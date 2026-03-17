@@ -13,8 +13,8 @@ except Exception:  # pragma: no cover
     SoupStrainer = None
 
 try:
-    from playwright.async_api import async_playwright # <--- Mudar para async_api
-except Exception:
+    from playwright.async_api import async_playwright  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
     async_playwright = None
 
 from langchain_community.document_loaders import WebBaseLoader
@@ -34,8 +34,8 @@ from config import OPENAI_API_KEY, USE_PROXY, logger
 
 def limpar_texto_para_ia(texto_bruto: str) -> str:
     """
-    Remove ruídos específicos de parsers (tags de fonte e página) 
-    e normaliza o texto para garantir paridade entre PDF e Web.
+    Normaliza o texto para auditoria, removendo ruídos de PDF e Web.
+    Garante que nomes e prazos sejam lidos corretamente pela IA.
     """
     if not texto_bruto:
         return ""
@@ -43,17 +43,13 @@ def limpar_texto_para_ia(texto_bruto: str) -> str:
     # 1. Remove marcadores de página (ex: --- PAGE 1 ---)
     texto = re.sub(r'--- PAGE \d+ ---', '', texto_bruto)
 
-    # 2. CORREÇÃO: Remove marcadores de fonte (ex: ) 
-    # Essencial para unificar a leitura da Salesbud entre PDF e Link
-    texto = re.sub(r'\\', '', texto)
+    # 2. Remove barras invertidas literais vindas de extração de PDF
+    texto = texto.replace("\\", "")
 
-    # 3. Remove barras invertidas literais de forma segura (sem quebrar a regex)
-    texto = texto.replace('\\', '')
-
-    # 4. Normaliza caracteres Unicode (Ex: transforma 'nº' e símbolos legais em texto limpo)
+    # 3. Normaliza caracteres Unicode (ex: nº, §, aspas especiais)
     texto = unicodedata.normalize('NFKC', texto)
 
-    # 5. Transforma em fluxo contínuo para evitar quebras no meio de termos técnicos
+    # 4. Remove espaços duplicados e quebras de linha
     texto = " ".join(texto.split())
 
     return texto.strip()

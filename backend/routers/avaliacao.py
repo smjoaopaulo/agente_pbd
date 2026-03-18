@@ -59,31 +59,18 @@ def sanitizar_texto(texto: str) -> str:
 # PROMPT DE AVALIAÇÃO
 # ==========================================
 
-def gerar_prompt_avaliacao(nome_solucao: str, fontes: list, conteudo_arquivo: str = "") -> str:
+def gerar_prompt_avaliacao(nome_solucao: str, fontes: list, conteudo: str = "") -> str:
 
-    fontes_txt = "\n".join([f"{i+1}. {fonte}" for i, fonte in enumerate(fontes)])
+    fontes_txt = "\n".join([f"{i+1}. {f}" for i,f in enumerate(fontes)])
 
-    contexto_arquivo = ""
-
-    if conteudo_arquivo:
-        contexto_arquivo = f"""
-
-### CONTEXTO EXTRAÍDO DE DOCUMENTOS E LINKS
-Use este conteúdo como base da análise.
-
-{conteudo_arquivo[:60000]}
-"""
+    contexto = conteudo[:40000]
 
     return f"""
-Você é um **Especialista Sênior em Privacidade, Segurança da Informação e Compliance (DPO / CISO)**.
+Você é um especialista em **Privacidade, LGPD, NIST Privacy Framework e AI Risk Management**.
 
-Sua missão é realizar uma **avaliação técnica e regulatória completa** da solução:
+Sua tarefa é analisar a solução **{nome_solucao}** com base **exclusivamente nas fontes fornecidas**.
 
-SOLUÇÃO: **{nome_solucao}**
-
-Baseie sua análise **exclusivamente nas fontes fornecidas**.
-
-Se alguma informação não estiver presente nas fontes, escreva explicitamente:
+Se uma informação não estiver presente nas fontes, escreva:
 
 "Não identificado na documentação fornecida."
 
@@ -91,79 +78,80 @@ Nunca invente informações.
 
 ---
 
-# FONTES UTILIZADAS
+FONTES ANALISADAS
 
 {fontes_txt}
 
-{contexto_arquivo}
+---
+
+CONTEÚDO EXTRAÍDO DAS FONTES
+
+{contexto}
 
 ---
 
-# INSTRUÇÕES IMPORTANTES
+# ETAPA 1 — EXTRAÇÃO DE EVIDÊNCIAS
 
-1. Analise todas as fontes disponíveis.
-2. Identifique dados pessoais tratados.
-3. Avalie aderência à LGPD.
-4. Avalie riscos conforme NIST Privacy Framework.
-5. Avalie riscos relacionados a IA conforme NIST AI RMF.
-6. Gere um relatório técnico estruturado.
+Antes de gerar o relatório, identifique nas fontes as seguintes informações.
 
-Se o relatório for muito longo, **continue escrevendo até completar todas as seções**.
+Responda apenas com o que estiver presente nas fontes.
+
+Fornecedor:
+Categoria da solução:
+Tipo de tecnologia (SaaS, IA, API, etc):
+Localização da infraestrutura:
+Subprocessadores:
+Dados pessoais coletados:
+Finalidade do tratamento:
+Dados sensíveis:
+Uso de IA:
+Medidas de segurança:
+Transferência internacional de dados:
 
 ---
 
-# RELATÓRIO DE AVALIAÇÃO DE PRIVACIDADE E IA
+# ETAPA 2 — RELATÓRIO DE AVALIAÇÃO
+
+Agora gere o relatório usando **apenas as evidências identificadas acima**.
 
 ## 1. PERFIL DA SOLUÇÃO
 
-### 1.1 Identificação
-- Nome da Solução: {nome_solucao}
-- Fornecedor:
-- Categoria da solução:
-- Tipo de tecnologia (IA, SaaS, API, etc):
+### Identificação
+Nome da solução: {nome_solucao}
+Fornecedor:
+Categoria:
+Tecnologia:
 
-### 1.2 Tratamento de Dados
-- Finalidade do processamento de dados:
-- Dados pessoais coletados:
-- Dados sensíveis tratados:
-- Volumetria estimada:
+### Tratamento de dados
+Finalidade:
+Dados pessoais coletados:
+Dados sensíveis:
+Volumetria:
 
-### 1.3 Infraestrutura
-- Localização de processamento:
-- Armazenamento de dados:
-- Subprocessadores conhecidos:
-
-| Nome | Função | Localização |
-|-----|------|------|
-| | | |
+### Infraestrutura
+Localização:
+Armazenamento:
+Subprocessadores:
 
 ---
 
-## 2. SCORE PRIVACY BY DESIGN (LGPD)
+## 2. SCORE LGPD
 
-Avalie cada princípio.
-
-| Princípio | Avaliação | Justificativa Técnica |
-|-----------|-----------|----------------------|
-| Minimização de dados | ⚫ / 🟡 / 🔴 | |
-| Finalidade | ⚫ / 🟡 / 🔴 | |
-| Retenção e descarte | ⚫ / 🟡 / 🔴 | |
-| Segurança e criptografia | ⚫ / 🟡 / 🔴 | |
-| Transparência | ⚫ / 🟡 / 🔴 | |
-| Controle do titular | ⚫ / 🟡 / 🔴 | |
-
-Legenda:
-
-⚫ Adequado  
-🟡 Parcial  
-🔴 Crítico
+| Princípio | Avaliação | Justificativa |
+|---|---|---|
+| Minimização | | |
+| Finalidade | | |
+| Retenção | | |
+| Segurança | | |
+| Transparência | | |
+| Direitos do titular | | |
 
 ---
 
 ## 3. NIST PRIVACY FRAMEWORK
 
 | Função | Status | Justificativa |
-|------|------|------|
+|---|---|---|
 | IDENTIFY | | |
 | GOVERN | | |
 | CONTROL | | |
@@ -171,37 +159,30 @@ Legenda:
 
 ---
 
-## 4. NIST AI RISK MANAGEMENT FRAMEWORK
+## 4. NIST AI RISK MANAGEMENT
 
-Avalie riscos relacionados ao uso de IA.
-
-- Risco de viés algorítmico:
-- Transparência e explicabilidade:
+- Viés algorítmico:
+- Explicabilidade:
 - Segurança adversarial:
 - Governança do modelo:
 
 ---
 
-## 5. MATRIZ DE RISCOS
+## 5. MATRIZ DE RISCO
 
-| Risco Identificado | Severidade | Recomendação |
-|------|------|------|
-| | Alto / Médio / Baixo | |
+| Risco | Severidade | Recomendação |
+|---|---|---|
 
 ---
 
-## 6. CONCLUSÃO EXECUTIVA
+## 6. CONCLUSÃO
 
-STATUS FINAL:
+Status final:
+Aprovada / Aprovada com ressalvas / Reprovada
 
-Aprovada  
-Aprovada com Ressalvas  
-Reprovada
+Justificativa técnica:
 
-Justificativa da decisão:
-
-Plano de ação recomendado:
-
+Plano de ação:
 1.
 2.
 3.

@@ -63,7 +63,7 @@ def gerar_prompt_avaliacao(nome_solucao: str, fontes: list, conteudo: str = "") 
 
     fontes_txt = "\n".join([f"{i+1}. {f}" for i,f in enumerate(fontes)])
 
-    contexto = conteudo[:40000]
+    contexto = conteudo[:20000]
 
     return f"""
 Você é um especialista em **Privacidade, LGPD, NIST Privacy Framework e AI Risk Management**.
@@ -219,7 +219,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
             docs_web = await carregar_fontes_web_paginadas(
                 request.fontes,
-                max_paginas=8
+                max_paginas=3
             )
 
             textos = list(set([doc.page_content for doc in docs_web]))
@@ -267,8 +267,9 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
                 model=model,
                 messages=historico,
                 max_tokens=12000,
-                temperature=0.3
-            )
+                temperature=0.3,
+                timeout=120
+                            )
 
             resultado = response.choices[0].message.content
 

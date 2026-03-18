@@ -66,55 +66,146 @@ def gerar_prompt_avaliacao(nome_solucao: str, fontes: list, conteudo_arquivo: st
     contexto_arquivo = ""
 
     if conteudo_arquivo:
+        contexto_arquivo = f"""
 
-        conteudo_arquivo = conteudo_arquivo[:MAX_CONTEXT_CHARS]
+### CONTEXTO EXTRAÍDO DE DOCUMENTOS E LINKS
+Use este conteúdo como base da análise.
 
-        contexto_arquivo = (
-            "\n\n### 📄 CONTEÚDO EXTRAÍDO DOS ARQUIVOS E LINKS:\n"
-            + conteudo_arquivo
-        )
+{conteudo_arquivo[:60000]}
+"""
 
     return f"""
-Atue como um Especialista Sênior em Privacidade, Segurança da Informação e Compliance (DPO/CISO).
+Você é um **Especialista Sênior em Privacidade, Segurança da Informação e Compliance (DPO / CISO)**.
 
-Sua missão é realizar uma auditoria profunda da solução **{nome_solucao}**.
+Sua missão é realizar uma **avaliação técnica e regulatória completa** da solução:
 
-Siga este fluxo:
+SOLUÇÃO: **{nome_solucao}**
 
-1. Analise todas as fontes fornecidas
-2. Identifique quais dados são coletados
-3. Avalie contra LGPD e NIST
-4. Gere relatório completo
+Baseie sua análise **exclusivamente nas fontes fornecidas**.
 
-Se alguma informação não estiver presente nas fontes, escreva:
+Se alguma informação não estiver presente nas fontes, escreva explicitamente:
 
 "Não identificado na documentação fornecida."
 
+Nunca invente informações.
+
 ---
-FONTES:
+
+# FONTES UTILIZADAS
+
 {fontes_txt}
----
 
 {contexto_arquivo}
 
-Gere o relatório na seguinte estrutura:
+---
 
-# RELATÓRIO DE AVALIAÇÃO DE PRIVACIDADE
+# INSTRUÇÕES IMPORTANTES
+
+1. Analise todas as fontes disponíveis.
+2. Identifique dados pessoais tratados.
+3. Avalie aderência à LGPD.
+4. Avalie riscos conforme NIST Privacy Framework.
+5. Avalie riscos relacionados a IA conforme NIST AI RMF.
+6. Gere um relatório técnico estruturado.
+
+Se o relatório for muito longo, **continue escrevendo até completar todas as seções**.
+
+---
+
+# RELATÓRIO DE AVALIAÇÃO DE PRIVACIDADE E IA
 
 ## 1. PERFIL DA SOLUÇÃO
-Nome: {nome_solucao}
 
-## 2. SCORE LGPD
+### 1.1 Identificação
+- Nome da Solução: {nome_solucao}
+- Fornecedor:
+- Categoria da solução:
+- Tipo de tecnologia (IA, SaaS, API, etc):
+
+### 1.2 Tratamento de Dados
+- Finalidade do processamento de dados:
+- Dados pessoais coletados:
+- Dados sensíveis tratados:
+- Volumetria estimada:
+
+### 1.3 Infraestrutura
+- Localização de processamento:
+- Armazenamento de dados:
+- Subprocessadores conhecidos:
+
+| Nome | Função | Localização |
+|-----|------|------|
+| | | |
+
+---
+
+## 2. SCORE PRIVACY BY DESIGN (LGPD)
+
+Avalie cada princípio.
+
+| Princípio | Avaliação | Justificativa Técnica |
+|-----------|-----------|----------------------|
+| Minimização de dados | ⚫ / 🟡 / 🔴 | |
+| Finalidade | ⚫ / 🟡 / 🔴 | |
+| Retenção e descarte | ⚫ / 🟡 / 🔴 | |
+| Segurança e criptografia | ⚫ / 🟡 / 🔴 | |
+| Transparência | ⚫ / 🟡 / 🔴 | |
+| Controle do titular | ⚫ / 🟡 / 🔴 | |
+
+Legenda:
+
+⚫ Adequado  
+🟡 Parcial  
+🔴 Crítico
+
+---
 
 ## 3. NIST PRIVACY FRAMEWORK
 
-## 4. AI RISK MANAGEMENT
+| Função | Status | Justificativa |
+|------|------|------|
+| IDENTIFY | | |
+| GOVERN | | |
+| CONTROL | | |
+| PROTECT | | |
+
+---
+
+## 4. NIST AI RISK MANAGEMENT FRAMEWORK
+
+Avalie riscos relacionados ao uso de IA.
+
+- Risco de viés algorítmico:
+- Transparência e explicabilidade:
+- Segurança adversarial:
+- Governança do modelo:
+
+---
 
 ## 5. MATRIZ DE RISCOS
 
-## 6. CONCLUSÃO EXECUTIVA
-"""
+| Risco Identificado | Severidade | Recomendação |
+|------|------|------|
+| | Alto / Médio / Baixo | |
 
+---
+
+## 6. CONCLUSÃO EXECUTIVA
+
+STATUS FINAL:
+
+Aprovada  
+Aprovada com Ressalvas  
+Reprovada
+
+Justificativa da decisão:
+
+Plano de ação recomendado:
+
+1.
+2.
+3.
+"""
 
 # ==========================================
 # AVALIAÇÃO

@@ -5,10 +5,8 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, BackgroundTasks
 from fastapi.responses import JSONResponse, FileResponse
 from typing import Optional
 from io import BytesIO
-
 from config import logger, TEMP_DIR, ALLOWED_EXTENSIONS, MAX_FILE_SIZE, USE_PROXY
 from schemas import AvaliacaoRequest, AvaliacaoResponse, ChatRequest, ChatResponse
-
 from memory_storage import (
     save_session_data,
     validate_session,
@@ -17,10 +15,9 @@ from memory_storage import (
     cleanup_old_sessions,
     rag_chains
 )
-
 from ai_manager import ensure_client_or_raise, get_client, get_model
 from report_generator import gerar_relatorio_pdf_formatado, gerar_relatorio_docx
-
+from urllib.parse import urljoin
 from rag_chatbot import (
     criar_chatbot,
     responder_qa_chain,
@@ -33,6 +30,50 @@ router = APIRouter()
 MAX_CONTEXT_CHARS = 60000
 MAX_HISTORY = 10
 
+# ==========================================
+# DESCOBERTA DE PÁGINAS RELEVANTES
+# ==========================================
+
+def descobrir_paginas_relevantes(fontes: list) -> list:
+
+    caminhos_importantes = [
+        "/privacy",
+        "/privacy-policy",
+        "/politica-de-privacidade",
+        "/privacy_notice",
+        "/terms",
+        "/terms-of-service",
+        "/legal",
+        "/security",
+        "/gdpr",
+        "/data-processing",
+        "/dpa"
+    ]
+
+    urls_descobertas = []
+
+    if not fontes:
+        return []
+
+    for base in fontes:
+
+        if not base:
+            continue
+
+        base = base.rstrip("/")
+
+        urls_descobertas.append(base)
+
+        for caminho in caminhos_importantes:
+
+            try:
+                urls_descobertas.append(urljoin(base, caminho))
+            except Exception:
+                continue
+
+    urls_descobertas = list(set(urls_descobertas))
+
+    return urls_descobertas[:10]
 
 # ==========================================
 # SANITIZAÇÃO BÁSICA (ANTI PROMPT INJECTION)
@@ -44,16 +85,39 @@ def sanitizar_texto(texto: str) -> str:
         "ignore previous instructions",
         "disregard all previous",
         "system prompt",
-        "you are chatgpt"
+        "you are chatgpt",
+        "act as",
+        "developer mode",
+        "jailbreak"
     ]
 
-    lower = texto.lower()
+    texto_limpo = texto.lower()
 
     for termo in blacklist:
-        lower = lower.replace(termo, "")
+        texto_limpo = texto_limpo.replace(termo, "")
 
-    return lower
+    return texto_limpo
 
+# ==========================================
+# CONTEXTO PARA RELATÓRIO (RAG)
+# ==========================================
+
+def gerar_contexto_para_relatorio(chain):
+
+    try:
+
+        resposta = responder_qa_chain(
+            chain,
+            "Liste todas as informações relevantes sobre privacidade, dados pessoais, segurança, infraestrutura, IA e subprocessadores."
+        )
+
+        return resposta.get("resposta", "")
+
+    except Exception as e:
+
+        logger.warning(f"Erro gerar contexto RAG: {e}")
+
+        return ""
 
 # ==========================================
 # PROMPT DE AVALIAÇÃO
@@ -215,16 +279,22 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     urls_para_crawler = []
 
     if request.fontes:
+        urls_para_crawler = [
+            u for u in descobrir_paginas_relevantes(request.fontes)
+            if u.startswith("http")
+        ]
 
-        urls_para_crawler = descobrir_paginas_relevantes(request.fontes)
+    logger.info(f"🔎 URLs descobertas: {urls_para_crawler}")
 
-        logger.info(f"🔎 URLs descobertas: {urls_para_crawler}")
+    docs_web = []
+
+    if urls_para_crawler:
 
         try:
 
             docs_web = await carregar_fontes_web_paginadas(
                 urls_para_crawler,
-                max_paginas=5
+                max_paginas=min(5, len(urls_para_crawler))
             )
 
         except Exception as e:
@@ -239,7 +309,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
     if docs_web:
 
-        textos_web = [doc.page_content for doc in docs_web]
+        textos_web = [doc.page_content[:4000] for doc in docs_web]
 
         textos_rag.extend(textos_web)
 
@@ -295,22 +365,23 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
             textos_fallback = textos_rag
 
-        contexto_final = "\n\n".join(textos_fallback)[:15000]
+        contexto_final = "\n\n".join(t for t in textos_fallback if t and isinstance(t, str))[:12000]
 
     # ====================================
     # PROMPT
     # ====================================
 
     prompt = gerar_prompt_avaliacao(
-        request.nome_solucao,
-        request.fontes,
-        contexto_final
+    request.nome_solucao,
+    request.fontes or [],
+    contexto_final
     )
+
+    prompt = sanitizar_texto(prompt)
 
     historico = historico_conversas.setdefault(request.session_id, [])
 
     if not historico:
-
         historico.append({
             "role": "system",
             "content": "Você é um auditor sênior de privacidade."
@@ -351,6 +422,8 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         "role": "assistant",
         "content": resultado
     })
+
+    historico_conversas[request.session_id] = historico[-MAX_HISTORY:]
 
     # ====================================
     # SALVA SESSÃO
@@ -441,6 +514,8 @@ async def chat(request: ChatRequest):
         "content": resposta_final
     })
 
+    historico_conversas[request.session_id] = historico[-MAX_HISTORY:]
+
     return ChatResponse(
         resposta=resposta_final,
         session_id=request.session_id,
@@ -461,7 +536,7 @@ async def upload_and_analyze(session_id: str, file: UploadFile = File(...)):
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(400, "Arquivo muito grande")
 
-    ext = file.filename.split('.')[-1].lower()
+    ext = file.filename.rsplit('.', 1)[-1].lower()
 
     if f".{ext}" not in ALLOWED_EXTENSIONS:
         raise HTTPException(400, "Extensão inválida")

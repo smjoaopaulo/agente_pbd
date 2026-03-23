@@ -29,3 +29,7 @@ ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx", ".txt"}
 
 TEMP_DIR = Path(tempfile.gettempdir()) / "ai_privacy_evaluations"
 TEMP_DIR.mkdir(exist_ok=True)
+
+# --- NOVA INSERÇÃO: CREDENCIAIS DE AUTENTICAÇÃO ---
+API_USERNAME = os.getenv("API_USERNAME", "Privacidade")
+API_PASSWORD = os.getenv("API_PASSWORD", "SuaSenhaSeguraAqui")

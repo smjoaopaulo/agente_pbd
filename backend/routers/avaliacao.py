@@ -202,43 +202,109 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
     background_tasks.add_task(cleanup_old_sessions)
 
-    if request.session_id not in sessions_data:
-        sessions_data[request.session_id] = {}
-
     dados_sessao = sessions_data.get(request.session_id, {})
 
     conteudo_contexto = dados_sessao.get("conteudo_arquivo", "")
 
     docs_web = []
 
+    # ====================================
+    # DESCOBERTA INTELIGENTE DE PÁGINAS
+    # ====================================
+
+    urls_para_crawler = []
+
     if request.fontes:
+
+        urls_para_crawler = descobrir_paginas_relevantes(request.fontes)
+
+        logger.info(f"🔎 URLs descobertas: {urls_para_crawler}")
 
         try:
 
-            logger.info(f"🌐 Crawling fontes: {request.fontes}")
-
             docs_web = await carregar_fontes_web_paginadas(
-                request.fontes,
-                max_paginas=3
+                urls_para_crawler,
+                max_paginas=5
             )
-
-            textos = list(set([doc.page_content for doc in docs_web]))
-
-            texto_web = "\n\n".join(textos)
-
-            if texto_web:
-                conteudo_contexto += "\n\n" + texto_web
 
         except Exception as e:
 
-            logger.error(f"Erro crawler: {e}")
+            logger.error(f"Erro crawler web: {e}")
 
-    conteudo_contexto = sanitizar_texto(conteudo_contexto)
+    # ====================================
+    # TEXTO WEB PARA RAG
+    # ====================================
+
+    textos_rag = []
+
+    if docs_web:
+
+        textos_web = [doc.page_content for doc in docs_web]
+
+        textos_rag.extend(textos_web)
+
+    if conteudo_contexto:
+
+        textos_rag.append(conteudo_contexto)
+
+    # ====================================
+    # CRIAÇÃO DO RAG
+    # ====================================
+
+    chain = None
+
+    try:
+
+        chain = criar_chatbot(
+            fontes=[],
+            textos_arquivos=textos_rag
+        )
+
+        if chain:
+
+            rag_chains[request.session_id] = chain
+
+            logger.info("RAG criado com sucesso")
+
+    except Exception as e:
+
+        logger.warning(f"Erro criação RAG: {e}")
+
+    # ====================================
+    # GERAÇÃO DE CONTEXTO INTELIGENTE
+    # ====================================
+
+    contexto_final = ""
+
+    if chain:
+
+        try:
+
+            contexto_final = gerar_contexto_para_relatorio(chain)
+
+        except Exception as e:
+
+            logger.warning(f"Erro gerar contexto RAG: {e}")
+
+    # fallback caso RAG falhe
+    if not contexto_final:
+
+        textos_fallback = []
+
+        if textos_rag:
+
+            textos_fallback = textos_rag
+
+        contexto_final = "\n\n".join(textos_fallback)[:15000]
+
+    # ====================================
+    # PROMPT
+    # ====================================
 
     prompt = gerar_prompt_avaliacao(
         request.nome_solucao,
         request.fontes,
-        conteudo_contexto
+        contexto_final
     )
 
     historico = historico_conversas.setdefault(request.session_id, [])
@@ -247,7 +313,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
         historico.append({
             "role": "system",
-            "content": "Você é um auditor especialista em privacidade."
+            "content": "Você é um auditor sênior de privacidade."
         })
 
     historico.append({
@@ -255,45 +321,40 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         "content": prompt
     })
 
-    historico = historico[-MAX_HISTORY:]
+    # ====================================
+    # CHAMADA AO LLM
+    # ====================================
 
     try:
 
-        logger.info(f"🤖 Chamando modelo {model}")
+        logger.info(f"🤖 Enviando para modelo {model}")
 
-        if USE_PROXY or "gpt" in model or "gemini" in model:
+        response = await client.chat.completions.create(
+            model=model,
+            messages=historico,
+            max_tokens=8000,
+            temperature=0.3
+        )
 
-            response = await client.chat.completions.create(
-                model=model,
-                messages=historico,
-                max_tokens=12000,
-                temperature=0.3,
-                timeout=120
-                            )
-
-            resultado = response.choices[0].message.content
-
-        else:
-
-            response = await client.messages.create(
-                model=model,
-                messages=historico,
-                max_tokens=12000,
-                temperature=0.3
-            )
-
-            resultado = response.content[0].text
+        resultado = response.choices[0].message.content
 
     except Exception as e:
 
         logger.error(f"Erro IA: {e}")
 
-        raise HTTPException(502, "Erro na geração da IA")
+        raise HTTPException(
+            status_code=502,
+            detail="Erro na geração da IA"
+        )
 
     historico.append({
         "role": "assistant",
         "content": resultado
     })
+
+    # ====================================
+    # SALVA SESSÃO
+    # ====================================
 
     save_session_data(
         request.session_id,
@@ -304,35 +365,11 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         }
     )
 
-    # =========================
-    # CRIAÇÃO DO RAG
-    # =========================
-
-    try:
-
-        textos_rag = [resultado]
-
-        if conteudo_contexto:
-            textos_rag.append(conteudo_contexto)
-
-        chain = criar_chatbot(
-            fontes=[],
-            textos_arquivos=textos_rag
-        )
-
-        if chain:
-            rag_chains[request.session_id] = chain
-
-    except Exception as e:
-
-        logger.warning(f"Falha criação RAG: {e}")
-
     return AvaliacaoResponse(
         resultado=resultado,
         session_id=request.session_id,
         timestamp=datetime.now()
     )
-
 
 # ==========================================
 # CHAT

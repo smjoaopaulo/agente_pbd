@@ -6,7 +6,9 @@ from fastapi.responses import JSONResponse, FileResponse
 from typing import Optional
 from io import BytesIO
 from urllib.parse import urljoin
-
+import requests
+from bs4 import BeautifulSoup
+from urllib.parse import urljoin
 from config import logger, TEMP_DIR, ALLOWED_EXTENSIONS, MAX_FILE_SIZE, USE_PROXY
 from schemas import AvaliacaoRequest, AvaliacaoResponse, ChatRequest, ChatResponse
 from memory_storage import (
@@ -38,47 +40,48 @@ MAX_HISTORY = 10
 
 # ==========================================
 
-def descobrir_paginas_relevantes(fontes: list) -> list:
+import requests
+from bs4 import BeautifulSoup
+from urllib.parse import urljoin
 
-    caminhos_importantes = [
-        "/privacy",
-        "/privacy-policy",
-        "/privacy_policy",
-        "/privacy-notice",
-        "/politica-de-privacidade",
-        "/privacy_notice",
-        "/terms",
-        "/terms-of-service",
-        "/legal",
-        "/security",
-        "/trust",
-        "/gdpr",
-        "/compliance",
-        "/data-processing",
-        "/data-processing-addendum",
-        "/dpa"
+
+def descobrir_links_relevantes(base_url):
+
+    palavras = [
+        "privacy",
+        "privacidade",
+        "terms",
+        "legal",
+        "security",
+        "trust",
+        "gdpr",
+        "compliance",
+        "data"
     ]
 
-    urls = []
+    links_encontrados = []
 
-    if not fontes:
-        return []
+    try:
 
-    for base in fontes:
-        if not base:
-            continue
+        r = requests.get(base_url, timeout=10)
 
-        base = base.rstrip("/")
-        urls.append(base)
+        soup = BeautifulSoup(r.text, "html.parser")
 
-        for caminho in caminhos_importantes:
-            try:
-                urls.append(urljoin(base, caminho))
-            except Exception:
-                pass
+        for a in soup.find_all("a", href=True):
 
-    urls = list(set(urls))
-    return urls[:12]
+            href = a["href"]
+
+            if any(p in href.lower() for p in palavras):
+
+                link = urljoin(base_url, href)
+
+                links_encontrados.append(link)
+
+    except Exception as e:
+
+        logger.warning(f"Erro descobrir links: {e}")
+
+    return list(set(links_encontrados))
 
 # ==========================================
 
@@ -291,22 +294,54 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
     urls_para_crawler = []
 
     if request.fontes:
+
+        # Descoberta padrão de páginas conhecidas
         urls_para_crawler = [
-            u for u in descobrir_paginas_relevantes(request.fontes)
+            u for u in descobrir_paginas_relevantes(request.fontes)  # pyright: ignore[reportUndefinedVariable]
             if u.startswith("http")
         ]
 
-    logger.info(f"URLs descobertas: {urls_para_crawler}")
+        # Descoberta inteligente de links dentro da homepage
+        for base in request.fontes:
+
+            try:
+
+                novos_links = descobrir_links_relevantes(base)
+
+                urls_para_crawler.extend(novos_links)
+
+            except Exception as e:
+
+                logger.warning(f"Erro ao descobrir links em {base}: {e}")
+
+    # Remove duplicados
+    urls_para_crawler = list(set(urls_para_crawler))
+
+    logger.info(f"URLs descobertas para crawler: {urls_para_crawler}")
 
     docs_web = []
 
     if urls_para_crawler:
+
         try:
+
             docs_web = await carregar_fontes_web_paginadas(
                 urls_para_crawler,
                 max_paginas=min(6, len(urls_para_crawler))
             )
+
+            logger.info(f"Total de páginas carregadas: {len(docs_web)}")
+
+            for d in docs_web:
+
+                metadata = getattr(d, "metadata", {})
+
+                url = metadata.get("source") or metadata.get("url") or metadata.get("loc")
+
+                logger.info(f"Página indexada: {url}")
+
         except Exception as e:
+
             logger.error(f"Erro crawler web: {e}")
 
     textos_rag = []

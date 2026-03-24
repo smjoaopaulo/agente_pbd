@@ -6,9 +6,9 @@ from fastapi.responses import JSONResponse, FileResponse
 from typing import Optional
 from io import BytesIO
 from urllib.parse import urljoin
+
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
 from config import logger, TEMP_DIR, ALLOWED_EXTENSIONS, MAX_FILE_SIZE, USE_PROXY
 from schemas import AvaliacaoRequest, AvaliacaoResponse, ChatRequest, ChatResponse
 from memory_storage import (
@@ -40,9 +40,29 @@ MAX_HISTORY = 10
 
 # ==========================================
 
-import requests
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+
+def descobrir_paginas_relevantes(fontes: list) -> list:
+    """Retorna lista de URLs a partir de bases, adicionando caminhos comuns (privacy, terms, etc)."""
+    caminhos = [
+        "/privacy", "/privacy-policy", "/privacy_policy", "/privacy-notice",
+        "/politica-de-privacidade", "/privacy_notice", "/terms", "/terms-of-service",
+        "/legal", "/security", "/trust", "/gdpr", "/compliance",
+        "/data-processing", "/data-processing-addendum", "/dpa"
+    ]
+    urls = []
+    if not fontes:
+        return []
+    for base in fontes:
+        if not base:
+            continue
+        base = base.rstrip("/")
+        urls.append(base)
+        for caminho in caminhos:
+            try:
+                urls.append(urljoin(base, caminho))
+            except Exception:
+                pass
+    return list(set(urls))[:12]
 
 
 def descobrir_links_relevantes(base_url):
@@ -297,7 +317,7 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
         # Descoberta padrão de páginas conhecidas
         urls_para_crawler = [
-            u for u in descobrir_paginas_relevantes(request.fontes)  # pyright: ignore[reportUndefinedVariable]
+            u for u in descobrir_paginas_relevantes(request.fontes)
             if u.startswith("http")
         ]
 

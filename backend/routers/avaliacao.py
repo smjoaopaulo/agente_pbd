@@ -8,7 +8,7 @@ from io import BytesIO
 from urllib.parse import urljoin
 
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup  # type: ignore[import-not-found]
 from config import logger, TEMP_DIR, ALLOWED_EXTENSIONS, MAX_FILE_SIZE, USE_PROXY
 from schemas import AvaliacaoRequest, AvaliacaoResponse, ChatRequest, ChatResponse
 from memory_storage import (
@@ -345,9 +345,10 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
 
         try:
 
+            # Carrega mais páginas para evitar perda de evidências importantes em URL.
             docs_web = await carregar_fontes_web_paginadas(
                 urls_para_crawler,
-                max_paginas=min(6, len(urls_para_crawler))
+                max_paginas=min(12, len(urls_para_crawler))
             )
 
             logger.info(f"Total de páginas carregadas: {len(docs_web)}")
@@ -373,12 +374,13 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         if not texto:
             continue
 
-        chunk = 3000
+        chunk = 2200
         partes = [
             texto[i:i+chunk]
             for i in range(0, len(texto), chunk)
         ]
-        textos_rag.extend(partes[:3])
+        # Antes limitava a 3 partes e perdia seções de compliance em páginas longas.
+        textos_rag.extend(partes[:8])
 
     if conteudo_contexto:
         textos_rag.append(conteudo_contexto)

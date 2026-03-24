@@ -1,7 +1,10 @@
 import logging
 import requests
 from typing import List
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup  # type: ignore[import-not-found]
+import re
+import unicodedata
+from urllib.parse import urljoin, urlparse
 
 from langchain.schema import Document
 from langchain.text_splitter import RecursiveCharacterTextSplitter
@@ -15,13 +18,23 @@ from langchain.chains import RetrievalQA
 
 logger = logging.getLogger(__name__)
 
+try:
+    from readability import Document as ReadabilityDocument  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
+    ReadabilityDocument = None
+
+try:
+    from playwright.async_api import async_playwright  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
+    async_playwright = None
+
 # =====================================================
 # CONFIGURAÇÕES
 # =====================================================
 
 CHUNK_SIZE = 1200
 CHUNK_OVERLAP = 150
-MAX_WEB_TEXT = 20000
+MAX_WEB_TEXT = 60000
 
 # =====================================================
 # EXTRAÇÃO DE TEXTO DE ARQUIVOS
@@ -39,7 +52,7 @@ def extrair_texto_arquivo(file):
 
         elif filename.endswith(".pdf"):
 
-            import pdfplumber
+            import pdfplumber  # type: ignore[import-not-found]
 
             texto = ""
 
@@ -74,7 +87,66 @@ def extrair_texto_arquivo(file):
 # SCRAPER HTML
 # =====================================================
 
-def extrair_texto_html(url):
+def _normalizar_texto(texto: str) -> str:
+    if not texto:
+        return ""
+    texto = re.sub(r"--- PAGE \d+ ---", "", texto)
+    texto = texto.replace("\\", " ")
+    texto = unicodedata.normalize("NFKC", texto)
+    return " ".join(texto.split()).strip()
+
+
+def _extrair_texto_do_html(html: str) -> str:
+    if not html:
+        return ""
+
+    # 1) Readability tende a capturar melhor o "conteúdo principal" da página
+    if ReadabilityDocument is not None:
+        try:
+            doc = ReadabilityDocument(html)
+            article_html = doc.summary(html_partial=True) or ""
+            if article_html:
+                soup_article = BeautifulSoup(article_html, "html.parser")
+                for tag in soup_article(["script", "style", "noscript"]):
+                    tag.decompose()
+                article_text = soup_article.get_text(separator=" ", strip=True)
+                article_text = _normalizar_texto(article_text)
+                if len(article_text) >= 400:
+                    return article_text[:MAX_WEB_TEXT]
+        except Exception:
+            pass
+
+    # 2) Fallback por parser HTML clássico
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+
+    main = soup.find("main") or soup.find("article") or soup.body or soup
+    main_text = _normalizar_texto(main.get_text(separator=" ", strip=True))
+    full_text = _normalizar_texto(soup.get_text(separator=" ", strip=True))
+
+    if len(main_text) >= max(400, int(len(full_text) * 0.5)):
+        return main_text[:MAX_WEB_TEXT]
+    return full_text[:MAX_WEB_TEXT]
+
+
+async def _fetch_html_playwright(url: str, timeout_s: int = 25) -> str:
+    if async_playwright is None:
+        return ""
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            page = await browser.new_page()
+            await page.goto(url, wait_until="networkidle", timeout=timeout_s * 1000)
+            html = await page.content()
+            await browser.close()
+            return html or ""
+    except Exception as e:
+        logger.warning(f"Erro Playwright para {url}: {e}")
+        return ""
+
+
+async def extrair_texto_html(url: str):
 
     try:
 
@@ -82,16 +154,19 @@ def extrair_texto_html(url):
             "User-Agent": "Mozilla/5.0"
         }
 
-        r = requests.get(url, headers=headers, timeout=15)
+        r = requests.get(url, headers=headers, timeout=20)
+        r.raise_for_status()
+        html = r.text or ""
 
-        soup = BeautifulSoup(r.text, "html.parser")
+        text = _extrair_texto_do_html(html)
 
-        for tag in soup(["script", "style", "noscript"]):
-            tag.decompose()
-
-        text = soup.get_text(separator=" ")
-
-        text = " ".join(text.split())
+        # Fallback para páginas renderizadas em JS (ex.: conteúdo curto no HTML inicial)
+        if len(text) < 900:
+            html_js = await _fetch_html_playwright(url)
+            if html_js:
+                text_js = _extrair_texto_do_html(html_js)
+                if len(text_js) > len(text):
+                    text = text_js
 
         return text[:MAX_WEB_TEXT]
 
@@ -109,12 +184,16 @@ def extrair_texto_html(url):
 async def carregar_fontes_web_paginadas(fontes: List[str], max_paginas=3):
 
     documentos = []
+    urls_vistas = set()
 
     for url in fontes[:max_paginas]:
+        if not url or url in urls_vistas:
+            continue
+        urls_vistas.add(url)
 
-        texto = extrair_texto_html(url)
+        texto = await extrair_texto_html(url)
 
-        if texto:
+        if texto and len(texto) > 120:
 
             documentos.append(
                 Document(

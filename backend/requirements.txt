@@ -3,6 +3,9 @@ fastapi
 uvicorn
 python-multipart
 
+# Segurança e Autenticação (Essencial para NextAuth Opção 2)
+python-jose[cryptography]==3.3.0
+
 # LangChain e IA
 langchain==0.1.20
 langchain-community==0.0.38

@@ -29,3 +29,6 @@ ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx", ".txt"}
 
 TEMP_DIR = Path(tempfile.gettempdir()) / "ai_privacy_evaluations"
 TEMP_DIR.mkdir(exist_ok=True)
+
+JWT_SECRET = os.getenv("JWT_SECRET", "WR7C1SdFRA8n2ePo8YG1MBJM4iIgiJI9Cg7cvLAqfEUxLV_-HYTj7C7bjFNdBppE")
+ALGORITHM = "HS256"

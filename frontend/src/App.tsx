@@ -20,15 +20,12 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 const getApiBase = (): string => {
-  // 1. Sempre prioriza a variável do Railway
   if (import.meta.env.VITE_API_BASE) {
     return import.meta.env.VITE_API_BASE as string;
   }
-  // 2. Fallback apenas para desenvolvimento local
   if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-    return 'http://localhost:8000'; // Ajuste para a porta real do seu back local
+    return 'http://localhost:8000'; 
   }
-  // 3. Fallback de segurança (pode ser o link direto do seu back production)
   return 'https://agentepbd-production.up.railway.app';
 };
 
@@ -112,6 +109,10 @@ export default function App(): JSX.Element {
   const [isDragging, setIsDragging] = useState(false);
 
   const [apiStatus, setApiStatus] = useState<"online" | "offline">("offline");
+
+  // --- Estados para Documentação ---
+  const [showDoc, setShowDoc] = useState(false);
+  const [docData, setDocData] = useState<any>(null);
   
   useEffect(() => {
     const check = async () => {
@@ -126,6 +127,18 @@ export default function App(): JSX.Element {
     const id = setInterval(check, 10_000);
     return () => clearInterval(id);
   }, []);
+
+  // --- Funções de Documentação ---
+  const fetchAjuda = async () => {
+    try {
+      const res = await axios.get(`${API_BASE}/ajuda`);
+      setDocData(res.data);
+      setShowDoc(true);
+    } catch (err) {
+      console.error("Erro ao carregar documentação:", err);
+      alert("Não foi possível carregar a documentação no momento.");
+    }
+  };
 
   // --- Funções de Upload ---
   const handleFileSelect = (files: FileList | null) => {
@@ -174,13 +187,11 @@ export default function App(): JSX.Element {
 
   // --- Funções Principais ---
   const handleAvaliacao = async () => {
-    // 1. Validação Obrigatória do Nome
     if (!nomeSolucao.trim()) {
       alert("Por favor, preencha o Nome da Solução.");
       return;
     }
 
-    // 2. Validação Condicional: Precisa de Links OU Arquivos
     const temLinks = fontes.trim().length > 0;
     const temArquivos = uploadedFiles.length > 0;
 
@@ -189,20 +200,15 @@ export default function App(): JSX.Element {
       return;
     }
 
-    // Preparação das fontes (Links)
     let fontesArr = fontes.split("\n").map((f) => f.trim()).filter(Boolean);
 
-    // TRUQUE PARA O BACKEND: 
-    // Se não tiver links, mas tiver arquivos, enviamos um aviso para o backend não reclamar da lista vazia
     if (fontesArr.length === 0 && temArquivos) {
       fontesArr = ["(Análise baseada nos arquivos enviados em anexo)"];
     }
 
     fontesArr = fontesArr.map((fonte) => {
       const f = fonte.toLowerCase();
-      // Ignora formatação de URL se for apenas texto indicativo
       if (f.startsWith("(")) return fonte;
-
       if (f.includes(".") && !f.startsWith("http://") && !f.startsWith("https://")) {
         return `https://${f}`;
       }
@@ -220,7 +226,7 @@ export default function App(): JSX.Element {
       const res = await axios.post(
         `${API_BASE}/avaliar_privacidade`,
         { session_id: sessionId, nome_solucao: nomeSolucao, fontes: fontesArr },
-        { timeout: 300000 } // 🟢 AUMENTADO PARA 5 MINUTOS (300s)
+        { timeout: 300000 }
       );
 
       const md = res.data?.resultado ?? "Sem conteúdo.";
@@ -256,11 +262,10 @@ export default function App(): JSX.Element {
     setChatLoading(true);
   
     try {
-      // Adicionamos o session_id no corpo do JSON
       const res = await axios.post(`${API_BASE}/chat`, { 
-        session_id: sessionId, // <--- CAMPO ADICIONADO
+        session_id: sessionId,
         pergunta: texto,
-        chat_history: [] // Garante que o histórico vá vazio se o back pedir
+        chat_history: []
       });
       
       const botResposta = res.data?.resposta ?? "Sem resposta.";
@@ -269,18 +274,10 @@ export default function App(): JSX.Element {
       console.error("Erro no chat:", err);
       setChatMessages((m) => [...m, { role: "assistant", content: "Erro no chat. Verifique se a sessão foi inicializada." }]);
     } finally {
-      setChatLoading(true); // mudei para true se quiser manter o estado ou false para encerrar
       setChatLoading(false);
     }
   };
 
-  const formatFileSize = (bytes: number) => {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-  };
-
-  // --- Renderização ---
   return (
     <ThemeProvider>
       <div className="flex min-h-screen bg-gradient-to-br from-gray-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 text-gray-900 dark:text-gray-100">
@@ -316,6 +313,12 @@ export default function App(): JSX.Element {
               <h1 className="text-xl font-bold">Avaliação de IA & Privacidade</h1>
             </div>
             <div className="flex items-center gap-3">
+              <button 
+                onClick={fetchAjuda}
+                className="flex items-center gap-2 text-sm font-medium px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 transition-colors border border-indigo-200 dark:border-indigo-800"
+              >
+                <FileIcon size={16} /> Documentação
+              </button>
               <span className={`text-xs px-2 py-1 rounded-full ${apiStatus==="online"?"bg-green-100 text-green-800":"bg-red-100 text-red-800"}`}>
                 {apiStatus === "online" ? "Online" : "Offline"}
               </span>
@@ -324,8 +327,6 @@ export default function App(): JSX.Element {
           </header>
 
           <main className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 overflow-hidden">
-            
-            {/* Coluna Esquerda: Formulário */}
             <section className="flex flex-col gap-4 overflow-y-auto pr-2 custom-scrollbar">
               <div className="bg-white dark:bg-gray-900 rounded-xl shadow p-6 space-y-4">
                 <h2 className="font-semibold text-lg">Nova Avaliação</h2>
@@ -342,16 +343,10 @@ export default function App(): JSX.Element {
                 <textarea 
                   className="w-full p-2 border rounded bg-transparent dark:border-gray-700" 
                   rows={4} 
-                  // 🟢 PLACEHOLDER DINÂMICO
-                  placeholder={
-                    uploadedFiles.length > 0 
-                    ? "Links adicionais (opcional, pois você já anexou arquivos)..." 
-                    : "Links das fontes (obrigatório se não houver arquivos)..."
-                  }
+                  placeholder={uploadedFiles.length > 0 ? "Links adicionais (opcional)..." : "Links das fontes (obrigatório)..."}
                   value={fontes} onChange={e=>setFontes(e.target.value)} 
                 />
                 
-                {/* Area de Upload */}
                 <div 
                   onDrop={handleDrop} 
                   onDragOver={e=>{e.preventDefault(); setIsDragging(true)}} 
@@ -384,11 +379,10 @@ export default function App(): JSX.Element {
                   disabled={loading}
                   className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg font-medium disabled:opacity-50 transition-colors"
                 >
-                  {loading ? "Avaliando (isso pode levar alguns minutos)..." : "Iniciar Avaliação"}
+                  {loading ? "Avaliando..." : "Iniciar Avaliação"}
                 </button>
               </div>
 
-              {/* Chat */}
               <div className="bg-white dark:bg-gray-900 rounded-xl shadow p-6 flex-1 flex flex-col min-h-[300px]">
                 <h2 className="font-semibold mb-3 flex gap-2"><MessageSquare size={20}/> Chat com a IA</h2>
                 <div className="flex-1 overflow-y-auto space-y-3 mb-3 p-2 bg-gray-50 dark:bg-gray-800 rounded custom-scrollbar">
@@ -403,7 +397,7 @@ export default function App(): JSX.Element {
                 <div className="flex gap-2">
                   <input 
                     className="flex-1 p-2 border rounded bg-transparent dark:border-gray-700" 
-                    placeholder="Faça uma pergunta sobre o relatório..." 
+                    placeholder="Faça uma pergunta..." 
                     value={chatInput} onChange={e=>setChatInput(e.target.value)}
                     onKeyDown={e=>e.key==='Enter' && handleSendChat()}
                     disabled={!resultado}
@@ -413,7 +407,6 @@ export default function App(): JSX.Element {
               </div>
             </section>
 
-            {/* Coluna Direita: Resultado */}
             <section className="bg-white dark:bg-gray-900 rounded-xl shadow p-6 flex flex-col overflow-hidden h-full border border-gray-200 dark:border-gray-800">
               <div className="flex justify-between items-center mb-4">
                 <h2 className="font-semibold text-lg">Relatório Gerado</h2>
@@ -433,41 +426,24 @@ export default function App(): JSX.Element {
                 </div>
               )}
 
-              {/* RESULTADO COM RENDERIZAÇÃO ESTILIZADA FORÇADA */}
               <div className="flex-1 overflow-y-auto rounded-lg p-4 bg-gray-50 dark:bg-gray-800 custom-scrollbar border border-gray-200 dark:border-gray-700">
                 {resultado ? (
                   <ReactMarkdown 
                     remarkPlugins={[remarkGfm]}
                     components={{
-                      // TÍTULOS
                       h1: ({node, ...props}) => <h1 className="text-2xl font-extrabold mt-8 mb-4 pb-2 border-b-2 border-gray-200 dark:border-gray-600 text-blue-800 dark:text-blue-300" {...props} />,
                       h2: ({node, ...props}) => <h2 className="text-xl font-bold mt-6 mb-3 text-indigo-700 dark:text-indigo-400" {...props} />,
                       h3: ({node, ...props}) => <h3 className="text-lg font-semibold mt-4 mb-2 text-gray-800 dark:text-gray-200" {...props} />,
-                      
-                      // TEXTO
                       p: ({node, ...props}) => <p className="mb-3 leading-relaxed text-gray-700 dark:text-gray-300" {...props} />,
-                      strong: ({node, ...props}) => <strong className="font-bold text-gray-900 dark:text-white" {...props} />,
-                      
-                      // LISTAS
                       ul: ({node, ...props}) => <ul className="list-disc pl-6 mb-4 space-y-1 marker:text-blue-500" {...props} />,
-                      ol: ({node, ...props}) => <ol className="list-decimal pl-6 mb-4 space-y-1 marker:font-bold" {...props} />,
                       li: ({node, ...props}) => <li className="pl-1 text-gray-700 dark:text-gray-300" {...props} />,
-                      
-                      // TABELAS (Estilo visualmente distinto)
                       table: ({node, ...props}) => (
                         <div className="overflow-x-auto my-6 rounded-lg border border-gray-300 dark:border-gray-600 shadow-sm">
                           <table className="w-full text-sm text-left" {...props} />
                         </div>
                       ),
                       thead: ({node, ...props}) => <thead className="bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 uppercase text-xs font-bold" {...props} />,
-                      tbody: ({node, ...props}) => <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700" {...props} />,
-                      tr: ({node, ...props}) => <tr className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors" {...props} />,
-                      th: ({node, ...props}) => <th className="px-4 py-3 tracking-wider border-b dark:border-gray-600" {...props} />,
                       td: ({node, ...props}) => <td className="px-4 py-3 whitespace-pre-wrap leading-snug border-r last:border-r-0 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300" {...props} />,
-                      
-                      // CITAÇÕES E DIVISORES
-                      hr: ({node, ...props}) => <hr className="my-8 border-gray-300 dark:border-gray-600 border-dashed" {...props} />,
-                      blockquote: ({node, ...props}) => <blockquote className="border-l-4 border-blue-500 pl-4 italic bg-blue-50 dark:bg-blue-900/20 py-2 pr-2 rounded-r my-4 text-gray-600 dark:text-gray-400" {...props} />,
                     }}
                   >
                     {resultado}
@@ -480,9 +456,45 @@ export default function App(): JSX.Element {
                 )}
               </div>
             </section>
-
           </main>
         </div>
+
+        {/* --- MODAL DE DOCUMENTAÇÃO --- */}
+        {showDoc && docData && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+            <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden flex flex-col border border-gray-200 dark:border-gray-800">
+              <div className="flex items-center justify-between p-6 border-b dark:border-gray-800 bg-indigo-600 text-white">
+                <h2 className="text-xl font-bold flex items-center gap-2"><Shield size={24}/> {docData.boas_vindas}</h2>
+                <button onClick={() => setShowDoc(false)} className="hover:bg-white/20 p-1 rounded-full"><X size={24}/></button>
+              </div>
+              <div className="p-8 overflow-y-auto space-y-6 custom-scrollbar">
+                <p className="text-gray-600 dark:text-gray-400 leading-relaxed text-lg">{docData.descricao}</p>
+                <div className="space-y-4">
+                  <h3 className="font-bold text-gray-800 dark:text-gray-200 text-lg">🚀 Como utilizar o Agente:</h3>
+                  <div className="grid gap-3">
+                    {docData.passos.map((passo: string, i: number) => (
+                      <div key={i} className="flex gap-4 p-4 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
+                        <span className="flex-shrink-0 w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-600 dark:text-indigo-300 flex items-center justify-center font-bold">{i+1}</span>
+                        <p className="text-gray-700 dark:text-gray-300">{passo}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-4 border-t dark:border-gray-800">
+                  {docData.frameworks.map((f: string) => (
+                    <span key={f} className="px-3 py-1 bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-full uppercase tracking-wider">{f}</span>
+                  ))}
+                </div>
+                <div className="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800 rounded-lg">
+                  <p className="text-amber-800 dark:text-amber-400 text-sm"><strong>💡 Dica:</strong> {docData.dica}</p>
+                </div>
+              </div>
+              <div className="p-4 bg-gray-50 dark:bg-gray-800 text-center">
+                <button onClick={() => setShowDoc(false)} className="px-6 py-2 bg-indigo-600 text-white rounded-lg font-bold hover:bg-indigo-700 transition-colors">Entendi, vamos começar!</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </ThemeProvider>
   );

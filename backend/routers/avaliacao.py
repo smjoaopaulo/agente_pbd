@@ -459,3 +459,24 @@ async def avaliar_privacidade(request: AvaliacaoRequest, background_tasks: Backg
         session_id=request.session_id,
         timestamp=datetime.now()
     )
+@router.get("/ajuda", response_class=JSONResponse)
+async def obter_ajuda():
+    """
+    Retorna a documentação e mensagem de boas-vindas do Agente.
+    Pode ser consumido por um botão 'Documentação' no frontend.
+    """
+    return {
+        "boas_vindas": "Bem-vindo ao Auditor de Privacidade IA! Sou seu assistente especializado em conformidade e LGPD.",
+        "descricao": (
+            "Utilizo IA generativa e navegação automatizada para auditar soluções. "
+            "Posso ler seus arquivos PDF/Docx e também varrer sites em tempo real."
+        ),
+        "passos": [
+            "1. Inicie uma sessão enviando um nome de solução.",
+            "2. (Opcional) Faça upload de documentos para análise contextual.",
+            "3. Forneça URLs (ex: política da Salesbud) para extração dinâmica.",
+            "4. Receba um relatório estruturado baseado em evidências reais."
+        ],
+        "frameworks": ["LGPD", "NIST Privacy Framework", "NIST AI RMF"],
+        "dica": "Minha limpeza de dados remove ruídos como '' para garantir precisão total."
+    }

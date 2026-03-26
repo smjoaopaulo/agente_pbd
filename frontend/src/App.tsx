@@ -155,18 +155,23 @@ function App(): JSX.Element {
   }, []);
 
   const handleManualLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError("");
-    const result = await signIn("credentials", {
-      username,
-      password,
-      redirect: false,
-    });
+  e.preventDefault();
+  setLoginError("");
+  
+  const result = await signIn("credentials", {
+    username,
+    password,
+    redirect: false, // Mantemos false para tratar o erro aqui
+  });
 
-    if (result?.error) {
-      setLoginError("Usuário ou senha inválidos.");
-    }
-  };
+  if (result?.error) {
+    setLoginError("Usuário ou senha inválidos.");
+  } else {
+    // Se deu certo, forçamos o NextAuth a atualizar a sessão local
+    // Isso garante que o hook useSession() receba os dados novos
+    window.location.reload(); 
+  }
+};
 
   const fetchAjuda = async () => {
     try {

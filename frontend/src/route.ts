@@ -2,18 +2,17 @@ import NextAuth, { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { sign } from "jsonwebtoken";
 
-// Segredos vindos do ambiente
+// Segredos vindos do ambiente - GARANTA QUE ESTÃO NO RAILWAY
 const JWT_SECRET = process.env.JWT_SECRET || "sua_chave_secreta_padrao_local";
 const NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || "chave_aleatoria_para_cookies";
 
 export const authOptions: NextAuthOptions = {
-  // 1. Configuração da estratégia de sessão (CRUCIAL para Credentials)
+  // 1. Configuração da estratégia (Crucial para Credentials)
   session: {
     strategy: "jwt",
-    maxAge: 24 * 60 * 60, // 24 horas
+    maxAge: 24 * 60 * 60, 
   },
 
-  // 2. Provedores de Autenticação
   providers: [
     CredentialsProvider({
       name: "Acesso Interno",
@@ -22,7 +21,9 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Senha", type: "password" }
       },
       async authorize(credentials) {
-        // Lendo do Railway ou do .env
+        // Log para debug (aparecerá nos logs do Railway)
+        console.log("Tentativa de login recebida para:", credentials?.username);
+
         const ADMIN_USER = process.env.ADMIN_USER || "auditor";
         const ADMIN_PASS = process.env.ADMIN_PASS || "senha123";
 
@@ -30,7 +31,6 @@ export const authOptions: NextAuthOptions = {
           credentials?.username === ADMIN_USER && 
           credentials?.password === ADMIN_PASS
         ) {
-          // O objeto retornado aqui vira o 'user' nos callbacks abaixo
           return { 
             id: "1", 
             name: "Auditor Oficial", 
@@ -38,16 +38,14 @@ export const authOptions: NextAuthOptions = {
           };
         }
         
-        // Retornar null impede a criação da sessão
+        console.error("Falha na autenticação: Credenciais não batem.");
         return null;
       }
     })
   ],
 
-  // 3. Callbacks para processar o Token e a Sessão
   callbacks: {
     async jwt({ token, user }) {
-      // 'user' só está disponível no momento do login inicial
       if (user) {
         const payload = {
           sub: user.id,
@@ -56,7 +54,7 @@ export const authOptions: NextAuthOptions = {
           iat: Math.floor(Date.now() / 1000),
         };
 
-        // Assinamos o token customizado que o seu FastAPI (avaliacao.py) vai validar
+        // Token para o FastAPI
         token.accessToken = sign(payload, JWT_SECRET, { 
           algorithm: "HS256", 
           expiresIn: "24h" 
@@ -65,7 +63,6 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
     async session({ session, token }: any) {
-      // Passamos o accessToken do JWT para o objeto de sessão do Frontend
       if (token) {
         session.accessToken = token.accessToken;
       }
@@ -73,30 +70,31 @@ export const authOptions: NextAuthOptions = {
     }
   },
 
-  // 4. Configurações de Segurança e Cookies
   secret: NEXTAUTH_SECRET,
-  
-  // Força o uso de cookies seguros se estiver em HTTPS (Railway)
+
+  // 4. AJUSTE DE COOKIES PARA RAILWAY
+  // Mudamos para uma configuração que aceita o redirecionamento em subdomínios .up.railway.app
   cookies: {
     sessionToken: {
-      name: process.env.NODE_ENV === "production" ? `__Secure-next-auth.session-token` : `next-auth.session-token`,
+      name: `next-auth.session-token`,
       options: {
         httpOnly: true,
-        sameSite: 'lax',
+        sameSite: 'lax', // Lax é mais permissivo que Strict para redirecionamentos
         path: '/',
-        secure: process.env.NODE_ENV === "production"
+        secure: true // Railway usa HTTPS obrigatoriamente
       }
     }
   },
 
-  // 5. Páginas Customizadas (Opcional)
+  // 5. Tratamento de Erros
   pages: {
-    signIn: "/", // Se o login falhar, ele volta para a sua home
-    error: "/",  // Em caso de erro, também volta para a home
-  }
+    signIn: "/", 
+    error: "/api/auth/error", // Deixamos o padrão para você ver o erro se persistir
+  },
+
+  // Debug ativado para ver logs detalhados no painel do Railway
+  debug: process.env.NODE_ENV === "development" || true, 
 };
 
 const handler = NextAuth(authOptions);
-
-// Exportações para o App Router do Next.js
 export { handler as GET, handler as POST };

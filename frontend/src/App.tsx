@@ -100,59 +100,151 @@ function App(): JSX.Element {
     else if (result?.ok) window.location.href = "/"; 
   };
 
-  const handleAvaliacao = async () => {
-    if (!nomeSolucao.trim()) return alert("Preencha o Nome da Solução.");
-    setLoading(true);
-    try {
-      const res = await axios.post(`${API_BASE}/avaliar_privacidade`, 
-        { session_id: sessionId, nome_solucao: nomeSolucao, fontes: fontes.split("\n") },
-        { headers: { 'Authorization': `Bearer ${(session as any)?.accessToken}` } }
-      );
-      setResultado(res.data?.resultado);
-    } catch (err: any) {
-      setResultado(`❌ Erro: ${err.message}`);
-    } finally { setLoading(false); }
+  const handleLogout = () => {
+    signOut({ callbackUrl: "/" });
   };
 
-  // 1. CARREGAMENTO
-  if (status === "loading") {
-    return (
-      <div className="flex h-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
+  const handleAvaliar = async () => {
+    if (!nomeSolucao.trim() || !autor.trim()) return;
+    setLoading(true);
+    try {
+      const response = await axios.post(`${API_BASE}/avaliar_privacidade`, {
+        nome_solucao: nomeSolucao,
+        autor: autor,
+        fontes: fontes,
+        session_id: sessionId,
+      });
+      setResultado(response.data.resultado);
+      setHistorico((prev) => [...prev, {
+        id: Date.now(),
+        nome: nomeSolucao,
+        autor: autor,
+        resultado: response.data.resultado,
+        timestamp: new Date().toISOString(),
+      }]);
+    } catch (error) {
+      console.error("Erro ao avaliar:", error);
+      setResultado("Erro ao processar a avaliação.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  // 2. TELA DE LOGIN
-  if (status === "unauthenticated" || !session) {
+  const handleChat = async () => {
+    if (!chatInput.trim()) return;
+    setChatLoading(true);
+    const userMessage = { role: "user", content: chatInput };
+    setChatMessages((prev) => [...prev, userMessage]);
+    setChatInput("");
+    try {
+      const response = await axios.post(`${API_BASE}/chat`, {
+        message: chatInput,
+        session_id: sessionId,
+      });
+      const botMessage = { role: "assistant", content: response.data.response };
+      setChatMessages((prev) => [...prev, botMessage]);
+    } catch (error) {
+      console.error("Erro no chat:", error);
+      const errorMessage = { role: "assistant", content: "Erro ao processar a mensagem." };
+      setChatMessages((prev) => [...prev, errorMessage]);
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (files: FileList) => {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const formData = new FormData();
+      formData.append("file", file);
+      try {
+        const response = await axios.post(`${API_BASE}/upload`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        setUploadedFiles((prev) => [...prev, { name: file.name, url: response.data.url }]);
+      } catch (error) {
+        console.error("Erro ao fazer upload:", error);
+      }
+    }
+  };
+
+  const handleDownload = () => {
+    if (!resultado) return;
+    const blob = new Blob([resultado], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "relatorio_privacidade.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleShowDoc = async (id: number) => {
+    try {
+      const item = historico.find((h) => h.id === id);
+      if (!item) return;
+      const response = await axios.post(`${API_BASE}/gerar_relatorio`, {
+        nome_solucao: item.nome,
+        autor: item.autor,
+        resultado: item.resultado,
+      });
+      setDocData(response.data);
+      setShowDoc(true);
+    } catch (error) {
+      console.error("Erro ao gerar relatório:", error);
+    }
+  };
+
+  // Renderização
+  if (status === "loading") return <div className="flex items-center justify-center h-screen">Carregando...</div>;
+
+  if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 p-4">
-        <div className="bg-white dark:bg-gray-900 p-8 rounded-2xl shadow-2xl w-full max-w-md border border-gray-100 dark:border-gray-800">
-          <div className="text-center mb-8">
-            <Shield className="w-16 h-16 text-blue-600 mx-auto mb-4" />
-            <h1 className="text-2xl font-bold">Acesso ao Agente</h1>
-            <p className="text-gray-500 dark:text-gray-400">Entre com suas credenciais de auditor.</p>
+      <ThemeProvider>
+        <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-white rounded-lg shadow-lg p-8 w-full max-w-md">
+            <div className="flex items-center justify-center mb-6">
+              <Shield className="h-12 w-12 text-blue-600" />
+              <h1 className="text-2xl font-bold text-gray-900 ml-2">Agente PBD</h1>
+            </div>
+            <form onSubmit={handleManualLogin} className="space-y-4">
+              <div>
+                <label htmlFor="username" className="block text-sm font-medium text-gray-700">Usuário</label>
+                <input
+                  id="username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="password" className="block text-sm font-medium text-gray-700">Senha</label>
+                <input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                  required
+                />
+              </div>
+              {loginError && <p className="text-red-500 text-sm">{loginError}</p>}
+              <button
+                type="submit"
+                className="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+              >
+                Entrar
+              </button>
+            </form>
           </div>
-          <form onSubmit={handleManualLogin} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-1">Usuário</label>
-              <input type="text" className="w-full p-2 border rounded-xl bg-transparent" value={username} onChange={e => setUsername(e.target.value)} required />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Senha</label>
-              <input type="password" className="w-full p-2 border rounded-xl bg-transparent" value={password} onChange={e => setPassword(e.target.value)} required />
-            </div>
-            {loginError && <p className="text-red-500 text-sm">{loginError}</p>}
-            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2">
-              <LogIn size={20} /> Entrar no Sistema
-            </button>
-          </form>
         </div>
-      </div>
+      </ThemeProvider>
     );
   }
 
-  // 3. TELA DO AGENTE (Dashboard Real)
+  // 3. Se passou pelos dois acima, renderiza o Agente
   return (
     <ThemeProvider>
       <div className="flex min-h-screen bg-gray-50 dark:bg-gray-900">
@@ -180,7 +272,7 @@ function App(): JSX.Element {
                    <h2 className="text-lg font-bold mb-4">Nova Auditoria</h2>
                    <input className="w-full p-3 border rounded-lg mb-4 bg-transparent" placeholder="Nome da Solução..." value={nomeSolucao} onChange={e => setNomeSolucao(e.target.value)} />
                    <textarea className="w-full p-3 border rounded-lg mb-4 bg-transparent" rows={3} placeholder="Links das fontes..." value={fontes} onChange={e => setFontes(e.target.value)} />
-                   <button onClick={handleAvaliacao} disabled={loading} className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold">
+                   <button onClick={handleAvaliar} disabled={loading} className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold">
                       {loading ? "Analisando..." : "Iniciar Auditoria"}
                    </button>
                 </div>

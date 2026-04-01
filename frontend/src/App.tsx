@@ -58,6 +58,7 @@ const ThemeToggle: React.FC = () => {
   );
 };
 
+// Componente Wrapper corrigido para evitar loops de redirecionamento em produção
 export default function AppWrapper() {
   return (
     <SessionProvider refetchOnWindowFocus={false}>
@@ -81,11 +82,7 @@ function App(): JSX.Element {
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
-  const [uploadedFiles, setUploadedFiles] = useState<any[]>([]);
-  const [isDragging, setIsDragging] = useState(false);
   const [apiStatus, setApiStatus] = useState<"online" | "offline">("offline");
-  const [showDoc, setShowDoc] = useState(false);
-  const [docData, setDocData] = useState<any>(null);
 
   // --- Estados de Login ---
   const [username, setUsername] = useState("");
@@ -106,6 +103,7 @@ function App(): JSX.Element {
     return () => clearInterval(id);
   }, []);
 
+  // Função de Login Corrigida para Produção
   const handleManualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -115,10 +113,12 @@ function App(): JSX.Element {
         password: password.trim(),
         redirect: false,
       });
+
       if (result?.error) {
         setLoginError("Usuário ou senha inválidos.");
       } else if (result?.ok) {
-        window.location.replace("/"); 
+        // Força o recarregamento total para garantir que os cookies sejam processados pelo browser
+        window.location.href = "/"; 
       }
     } catch (err) {
       setLoginError("Erro na comunicação com o servidor.");
@@ -156,10 +156,10 @@ function App(): JSX.Element {
       setChatMessages(prev => [...prev, { role: "assistant", content: res.data?.resposta }]);
     } catch {
       setChatMessages(prev => [...prev, { role: "assistant", content: "Erro no chat." }]);
-    } finally { setChatLoading(true); }
+    } finally { setChatLoading(false); }
   };
 
-  // --- Renderização de Condição ---
+  // --- Lógica de Renderização ---
 
   if (status === "loading") {
     return (

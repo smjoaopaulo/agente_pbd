@@ -4,7 +4,6 @@ import { sign } from "jsonwebtoken";
 
 const JWT_SECRET = process.env.JWT_SECRET || "sua_chave_secreta_padrao_local";
 const NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || "chave_aleatoria_para_cookies";
-const useSecureCookies = process.env.NODE_ENV === "production";
 
 export const authOptions: NextAuthOptions = {
   session: {
@@ -19,6 +18,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Senha", type: "password" }
       },
       async authorize(credentials) {
+        // Agora lerá corretamente 'Privacidade' após você renomear a variável no Railway
         const ADMIN_USER = process.env.ADMIN_USER || "auditor";
         const ADMIN_PASS = process.env.ADMIN_PASS || "senha123";
 
@@ -50,21 +50,21 @@ export const authOptions: NextAuthOptions = {
     }
   },
   secret: NEXTAUTH_SECRET,
-  useSecureCookies: useSecureCookies,
+  // Simplificação de cookies para garantir funcionamento no Railway
   cookies: {
-  sessionToken: {
-    name: `next-auth.session-token`, // Remova o prefixo dinâmico
-    options: {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      secure: true, // Sempre true, já que o Railway provê HTTPS
+    sessionToken: {
+      name: `next-auth.session-token`,
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: true, 
+      },
     },
   },
-},
   pages: {
     signIn: "/", 
-    error: "/", // Redireciona para a home em caso de erro para evitar a tela de erro do sistema
+    error: "/", 
   },
   debug: true, 
 };

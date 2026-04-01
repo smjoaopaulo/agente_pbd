@@ -45,7 +45,7 @@ const useTheme = () => {
 };
 
 // --- Componente Principal ---
-export default function App(): JSX.Element {
+function AppContent(): JSX.Element {
   const { theme, toggle } = useTheme();
   
   const sessionId = useMemo(() => "sess_" + Math.random().toString(36).slice(2, 10), []);
@@ -335,5 +335,14 @@ export default function App(): JSX.Element {
         </main>
       </div>
     </div>
+  );
+}
+
+// App exportado com ThemeProvider ao redor para não haver erro branco quando o App for usado diretamente
+export default function App(): JSX.Element {
+  return (
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
   );
 }

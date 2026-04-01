@@ -5,12 +5,12 @@ import axios from "axios";
 import { signIn, signOut, useSession, SessionProvider } from "next-auth/react";
 import {
   Shield, Moon, Sun, MessageSquare, History as HistoryIcon,
-  Download, ChevronLeft, ChevronRight, Send, LogOut, User, Lock, LogIn
+  Download, ChevronLeft, ChevronRight, Send, LogOut, User, Lock, LogIn, X
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-// 1. Garantir que a API aponta sempre para o Production no Railway
+// Configuração da API baseando-se no ambiente
 const getApiBase = (): string => {
   if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE as string;
   return 'https://agentepbd-production.up.railway.app';
@@ -18,49 +18,82 @@ const getApiBase = (): string => {
 
 const API_BASE = getApiBase();
 
-// --- Contextos de Interface ---
+// --- Contexto de Tema ---
 const ThemeContext = createContext<{ theme: "light" | "dark"; toggle: () => void } | null>(null);
+
 const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  
   useEffect(() => {
     document.documentElement.classList.remove("light", "dark");
     document.documentElement.classList.add(theme);
   }, [theme]);
+
+  const toggle = () => setTheme((t) => (t === "light" ? "dark" : "light"));
+  
   return (
-    <ThemeContext.Provider value={{ theme, toggle: () => setTheme((t) => (t === "light" ? "dark" : "light")) }}>
+    <ThemeContext.Provider value={{ theme, toggle }}>
       {children}
     </ThemeContext.Provider>
   );
 };
 
-// 2. Wrapper com basePath - ESSENCIAL PARA RESOLVER O ERRO 404
+const useTheme = () => {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme deve ser usado dentro de ThemeProvider");
+  return ctx;
+};
+
+// --- Componente Principal ---
 export default function AppWrapper() {
   return (
+    // O basePath="/api/auth" é CRÍTICO para evitar erros 404 no Railway
     <SessionProvider basePath="/api/auth" refetchOnWindowFocus={false}>
-      <App />
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
     </SessionProvider>
   );
 }
 
-function App(): JSX.Element {
-  const { data: session, status } = useSession(); 
+function AppContent(): JSX.Element {
+  const { data: session, status } = useSession();
+  const { theme, toggle } = useTheme();
+  
   const sessionId = useMemo(() => "sess_" + Math.random().toString(36).slice(2, 10), []);
 
-  // Estados
+  // Estados da Aplicação
   const [nomeSolucao, setNomeSolucao] = useState("");
   const [fontes, setFontes] = useState("");
   const [loading, setLoading] = useState(false);
   const [resultado, setResultado] = useState<string | null>(null);
   const [historico, setHistorico] = useState<any[]>([]);
+  const [historicoAberto, setHistoricoAberto] = useState(true);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState("");
-  
-  // Login
+  const [apiStatus, setApiStatus] = useState<"online" | "offline">("offline");
+
+  // Estados de Login
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
 
-  // 3. Função de Login Otimizada para o Railway
+  // Monitorização da API Backend
+  useEffect(() => {
+    const check = async () => {
+      try { 
+        await axios.get(`${API_BASE}/`); 
+        setApiStatus("online"); 
+      } catch { 
+        setApiStatus("offline"); 
+      }
+    };
+    check();
+    const id = setInterval(check, 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Lógica de Autenticação
   const handleManualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -68,59 +101,110 @@ function App(): JSX.Element {
       const result = await signIn("credentials", {
         username: username.trim(),
         password: password.trim(),
-        redirect: false, // Tratamos o redirecionamento manualmente para evitar loops
+        redirect: false,
       });
 
       if (result?.error) {
-        setLoginError("Credenciais inválidas para o Auditor.");
+        setLoginError("Credenciais inválidas. Verifique o utilizador e a senha.");
       } else {
-        // Recarrega a página para validar o cookie no domínio .up.railway.app
-        window.location.href = "/"; 
+        // Força o recarregamento para validar os cookies no domínio do Railway
+        window.location.href = "/";
       }
     } catch (err) {
-      setLoginError("Erro de ligação ao serviço de autenticação.");
+      setLoginError("Erro na ligação com o servidor de autenticação.");
     }
   };
 
-  // Renderização de Loading
+  // Lógica de Auditoria
+  const handleAvaliacao = async () => {
+    if (!nomeSolucao.trim()) return alert("Por favor, indique o nome da solução.");
+    setLoading(true);
+    try {
+      const token = (session as any)?.accessToken;
+      const res = await axios.post(`${API_BASE}/avaliar_privacidade`, 
+        { 
+          session_id: sessionId, 
+          nome_solucao: nomeSolucao, 
+          fontes: fontes.split("\n").filter(f => f.trim() !== "") 
+        },
+        { headers: { 'Authorization': `Bearer ${token}` } }
+      );
+      const content = res.data?.resultado || "Relatório gerado sem conteúdo.";
+      setResultado(content);
+      setHistorico(prev => [...prev, { 
+        session_id: sessionId, 
+        solucao: nomeSolucao, 
+        data: new Date().toLocaleString(), 
+        resultado: content 
+      }]);
+    } catch (err: any) {
+      setResultado(`❌ Erro na Auditoria: ${err.response?.data?.detail || err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Chat com IA
+  const handleSendChat = async () => {
+    if (!chatInput.trim()) return;
+    const userMsg = chatInput.trim();
+    setChatMessages(prev => [...prev, { role: "user", content: userMsg }]);
+    setChatInput("");
+    try {
+      const token = (session as any)?.accessToken;
+      const res = await axios.post(`${API_BASE}/chat`, 
+        { session_id: sessionId, pergunta: userMsg },
+        { headers: { 'Authorization': `Bearer ${token}` } }
+      );
+      setChatMessages(prev => [...prev, { role: "assistant", content: res.data?.resposta }]);
+    } catch {
+      setChatMessages(prev => [...prev, { role: "assistant", content: "Erro ao processar resposta do chat." }]);
+    }
+  };
+
+  // Renderização de Estados de Autenticação
   if (status === "loading") {
     return (
-      <div className="flex h-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-blue-600"></div>
+      <div className="flex h-screen items-center justify-center bg-gray-50 dark:bg-gray-950">
+        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-blue-600"></div>
       </div>
     );
   }
 
-  // 4. Tela de Login Condicional
   if (status === "unauthenticated" || !session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-100 dark:bg-gray-950 p-4">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-950 dark:to-gray-900 p-4">
         <div className="bg-white dark:bg-gray-900 p-8 rounded-3xl shadow-2xl w-full max-w-md border dark:border-gray-800">
           <div className="text-center mb-8">
-            <Shield className="w-14 h-14 text-blue-600 mx-auto mb-4" />
-            <h1 className="text-2xl font-bold tracking-tight">Agente de Privacidade</h1>
-            <p className="text-gray-500 text-sm mt-2">Área Restrita a Auditores</p>
+            <Shield className="w-16 h-16 text-blue-600 mx-auto mb-4" />
+            <h1 className="text-2xl font-bold dark:text-white">Portal do Auditor</h1>
+            <p className="text-gray-500 dark:text-gray-400 mt-2">Acesso Restrito - Agente PBD</p>
           </div>
-          <form onSubmit={handleManualLogin} className="space-y-5">
-            <div>
-              <label className="block text-xs font-semibold uppercase ml-1 mb-1 opacity-70">Utilizador</label>
-              <div className="relative">
-                <User className="absolute left-3 top-3 text-gray-400" size={18} />
-                <input className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-2xl focus:ring-2 ring-blue-500 outline-none transition-all" 
-                       value={username} onChange={e => setUsername(e.target.value)} required />
-              </div>
+          <form onSubmit={handleManualLogin} className="space-y-4">
+            <div className="relative">
+              <User className="absolute left-3 top-3.5 text-gray-400" size={18} />
+              <input 
+                className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none focus:ring-2 ring-blue-500"
+                placeholder="Utilizador" 
+                value={username} 
+                onChange={e => setUsername(e.target.value)} 
+                required 
+              />
             </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase ml-1 mb-1 opacity-70">Palavra-passe</label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 text-gray-400" size={18} />
-                <input className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-2xl focus:ring-2 ring-blue-500 outline-none transition-all" 
-                       type="password" value={password} onChange={e => setPassword(e.target.value)} required />
-              </div>
+            <div className="relative">
+              <Lock className="absolute left-3 top-3.5 text-gray-400" size={18} />
+              <input 
+                className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none focus:ring-2 ring-blue-500"
+                type="password" 
+                placeholder="Senha" 
+                value={password} 
+                onChange={e => setPassword(e.target.value)} 
+                required 
+              />
             </div>
-            {loginError && <p className="text-red-500 text-xs font-bold bg-red-50 dark:bg-red-900/20 p-2 rounded-lg">{loginError}</p>}
-            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white py-4 rounded-2xl font-bold shadow-lg shadow-blue-500/30 flex items-center justify-center gap-2 transition-transform active:scale-95">
-              <LogIn size={20} /> Aceder ao Sistema
+            {loginError && <div className="text-red-500 text-sm font-medium bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-100 dark:border-red-800">{loginError}</div>}
+            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2">
+              <LogIn size={20} /> Entrar no Sistema
             </button>
           </form>
         </div>
@@ -128,20 +212,150 @@ function App(): JSX.Element {
     );
   }
 
-  // 5. Interface do Dashboard (Apenas se autenticado)
+  // --- Layout do Dashboard Principal ---
   return (
-    <ThemeProvider>
-      <div className="flex h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
-        {/* O conteúdo do seu Dashboard (Sidebar, Header, Main) entra aqui */}
-        <header className="fixed top-0 w-full bg-white dark:bg-gray-800 border-b dark:border-gray-700 p-4 flex justify-between items-center z-50">
-            <div className="flex items-center gap-2 font-black text-blue-600"><Shield/> AUDITOR PBD</div>
-            <div className="flex items-center gap-4">
-                <span className="text-sm font-medium opacity-70">{session.user?.name}</span>
-                <button onClick={() => signOut({ callbackUrl: '/' })} className="text-gray-400 hover:text-red-500 transition-colors"><LogOut size={20}/></button>
+    <div className="flex h-screen bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 overflow-hidden transition-colors">
+      {/* Sidebar de Histórico */}
+      <aside className={`${historicoAberto ? "w-72" : "w-16"} bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 transition-all duration-300 flex flex-col z-20`}>
+        <div className="p-4 border-b dark:border-gray-800 flex items-center justify-between">
+          {historicoAberto && <span className="font-bold flex items-center gap-2"><HistoryIcon size={18}/> Histórico</span>}
+          <button onClick={() => setHistoricoAberto(!historicoAberto)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg">
+            {historicoAberto ? <ChevronLeft size={20}/> : <ChevronRight size={20}/>}
+          </button>
+        </div>
+        {historicoAberto && (
+          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            {historico.slice().reverse().map((item, idx) => (
+              <div 
+                key={idx} 
+                onClick={() => setResultado(item.resultado)}
+                className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer border dark:border-gray-700 transition-colors"
+              >
+                <p className="font-bold text-sm truncate">{item.solucao}</p>
+                <p className="text-[10px] text-gray-500">{item.data}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </aside>
+
+      {/* Área de Conteúdo */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="h-16 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between px-6">
+          <div className="flex items-center gap-3">
+            <Shield className="text-blue-600 w-8 h-8" />
+            <h1 className="text-lg font-black tracking-tighter">AGENTE <span className="text-blue-600">PBD</span></h1>
+            <div className={`ml-4 px-2 py-1 rounded-full text-[10px] font-bold uppercase ${apiStatus === 'online' ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}`}>
+              {apiStatus}
             </div>
+          </div>
+          <div className="flex items-center gap-4">
+            <button onClick={toggle} className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+              {theme === 'light' ? <Moon size={20}/> : <Sun className="text-yellow-400" size={20}/>}
+            </button>
+            <div className="h-6 w-px bg-gray-200 dark:bg-gray-800"></div>
+            <span className="text-sm font-medium hidden md:block">{session.user?.name}</span>
+            <button onClick={() => signOut({ callbackUrl: '/' })} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
+              <LogOut size={20} />
+            </button>
+          </div>
         </header>
-        {/* ... restante do código do Dashboard ... */}
+
+        <main className="flex-1 p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 overflow-hidden">
+          {/* Coluna de Inputs e Chat */}
+          <section className="flex flex-col gap-6 overflow-y-auto pr-2 custom-scrollbar">
+            {/* Bloco de Nova Auditoria */}
+            <div className="bg-white dark:bg-gray-900 p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-4">
+              <h2 className="text-lg font-bold">Nova Auditoria</h2>
+              <input 
+                className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none"
+                placeholder="Nome da Solução/App..." 
+                value={nomeSolucao} 
+                onChange={e => setNomeSolucao(e.target.value)} 
+              />
+              <textarea 
+                className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none h-32 resize-none"
+                placeholder="Introduza os links das fontes (um por linha)..."
+                value={fontes}
+                onChange={e => setFontes(e.target.value)}
+              />
+              <button 
+                onClick={handleAvaliacao} 
+                disabled={loading}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+              >
+                {loading ? <div className="h-5 w-5 border-2 border-white/30 border-t-white animate-spin rounded-full"></div> : "Iniciar Avaliação de Privacidade"}
+              </button>
+            </div>
+
+            {/* Bloco de Chat IA */}
+            <div className="flex-1 min-h-[400px] bg-white dark:bg-gray-900 rounded-2xl border dark:border-gray-800 flex flex-col shadow-sm overflow-hidden">
+              <div className="p-4 border-b dark:border-gray-800 font-bold flex items-center gap-2">
+                <MessageSquare size={18} className="text-blue-600"/> Assistente de Auditoria
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50/50 dark:bg-gray-950/50">
+                {chatMessages.map((msg, i) => (
+                  <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-[85%] p-3 rounded-2xl text-sm ${msg.role === 'user' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-gray-800 shadow-sm border dark:border-gray-700'}`}>
+                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="p-4 border-t dark:border-gray-800 flex gap-2">
+                <input 
+                  className="flex-1 bg-gray-50 dark:bg-gray-800 border dark:border-gray-700 rounded-xl px-4 text-sm outline-none"
+                  placeholder="Dúvida sobre os requisitos..."
+                  value={chatInput}
+                  onChange={e => setChatInput(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && handleSendChat()}
+                />
+                <button onClick={handleSendChat} className="p-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors">
+                  <Send size={18}/>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Coluna do Relatório Markdown */}
+          <section className="bg-white dark:bg-gray-900 rounded-2xl border dark:border-gray-800 shadow-sm flex flex-col overflow-hidden">
+            <div className="p-4 border-b dark:border-gray-800 flex justify-between items-center bg-white dark:bg-gray-900 z-10">
+              <h2 className="font-bold">Relatório de Conformidade</h2>
+              <button 
+                onClick={() => window.open(`${API_BASE}/download_relatorio?session_id=${sessionId}&format=pdf`)}
+                disabled={!resultado}
+                className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg disabled:opacity-20"
+              >
+                <Download size={20}/>
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-6 bg-gray-50/30 dark:bg-gray-950/30 custom-scrollbar">
+              {resultado ? (
+                <div className="prose dark:prose-invert max-w-none">
+                  <ReactMarkdown 
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      h1: ({node, ...props}) => <h1 className="text-xl font-black text-blue-600 border-b pb-2 mb-4" {...props} />,
+                      h2: ({node, ...props}) => <h2 className="text-lg font-bold text-indigo-500 mt-6 mb-2" {...props} />,
+                      table: ({node, ...props}) => <div className="my-4 overflow-x-auto"><table className="w-full text-xs border-collapse border border-gray-300 dark:border-gray-700" {...props} /></div>,
+                      th: ({node, ...props}) => <th className="bg-gray-100 dark:bg-gray-800 p-2 border border-gray-300 dark:border-gray-700 font-bold" {...props} />,
+                      td: ({node, ...props}) => <td className="p-2 border border-gray-300 dark:border-gray-700" {...props} />,
+                      ul: ({node, ...props}) => <ul className="list-disc pl-5 space-y-1 mb-4" {...props} />,
+                    }}
+                  >
+                    {resultado}
+                  </ReactMarkdown>
+                </div>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-gray-400 opacity-30">
+                  <Shield size={80} className="mb-4" />
+                  <p className="font-medium">Nenhum relatório gerado para esta sessão.</p>
+                </div>
+              )}
+            </div>
+          </section>
+        </main>
       </div>
-    </ThemeProvider>
+    </div>
   );
 }

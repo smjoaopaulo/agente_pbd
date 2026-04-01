@@ -10,7 +10,6 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-// Configuração da API baseando-se no ambiente
 const getApiBase = (): string => {
   if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE as string;
   return 'https://agentepbd-production.up.railway.app';
@@ -47,10 +46,8 @@ const useTheme = () => {
 // --- Componente Principal ---
 function AppContent(): JSX.Element {
   const { theme, toggle } = useTheme();
-  
   const sessionId = useMemo(() => "sess_" + Math.random().toString(36).slice(2, 10), []);
 
-  // Estados da Aplicação
   const [nomeSolucao, setNomeSolucao] = useState("");
   const [fontes, setFontes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -60,16 +57,17 @@ function AppContent(): JSX.Element {
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [apiStatus, setApiStatus] = useState<"online" | "offline">("offline");
-  const [uploadedFiles, setUploadedFiles] = useState<any[]>([]);
+  
+  // Lista de arquivos prontos para avaliação
+  const [uploadedFiles, setUploadedFiles] = useState<{name: string, path: string}[]>([]);
+  const [uploading, setUploading] = useState(false);
 
-  // Estados de Login
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [token, setToken] = useState<string | null>(localStorage.getItem("token"));
   const [user, setUser] = useState<any>(null);
 
-  // Monitorização da API Backend
   useEffect(() => {
     const check = async () => {
       try { 
@@ -84,7 +82,6 @@ function AppContent(): JSX.Element {
     return () => clearInterval(id);
   }, []);
 
-  // Lógica de Autenticação
   const handleManualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -97,23 +94,30 @@ function AppContent(): JSX.Element {
       setToken(access_token);
       setUser({ name: username });
       localStorage.setItem("token", access_token);
-      // Força o recarregamento para validar
       window.location.href = "/";
     } catch (err: any) {
       setLoginError(err.response?.data?.detail || "Erro na ligação com o servidor.");
     }
   };
 
-  // Lógica de Auditoria
+  // Lógica de Auditoria Ajustada para incluir referências de arquivos
   const handleAvaliacao = async () => {
     if (!nomeSolucao.trim()) return alert("Por favor, indique o nome da solução.");
+    
+    // Verifica se há pelo menos uma fonte (texto ou arquivo)
+    const linksArr = fontes.split("\n").filter(f => f.trim() !== "");
+    if (linksArr.length === 0 && uploadedFiles.length === 0) {
+      return alert("Forneça pelo menos um link ou um arquivo para análise.");
+    }
+
     setLoading(true);
     try {
       const res = await axios.post(`${API_BASE}/avaliar_privacidade`, 
         { 
           session_id: sessionId, 
           nome_solucao: nomeSolucao, 
-          fontes: fontes.split("\n").filter(f => f.trim() !== "").concat(uploadedFiles.map(f => f.url))
+          fontes: linksArr,
+          arquivos: uploadedFiles.map(f => f.path) // Envia caminhos dos arquivos salvos no servidor
         },
         { headers: { 'Authorization': `Bearer ${token}` } }
       );
@@ -132,7 +136,6 @@ function AppContent(): JSX.Element {
     }
   };
 
-  // Chat com IA
   const handleSendChat = async () => {
     if (!chatInput.trim()) return;
     const userMsg = chatInput.trim();
@@ -149,23 +152,34 @@ function AppContent(): JSX.Element {
     }
   };
 
+  // Upload individual ou múltiplo para o endpoint do backend
   const handleFileUpload = async (files: FileList) => {
+    setUploading(true);
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       const formData = new FormData();
       formData.append("file", file);
       try {
-        const response = await axios.post(`${API_BASE}/upload`, formData, {
-          headers: { "Content-Type": "multipart/form-data", 'Authorization': `Bearer ${token}` },
+        const response = await axios.post(`${API_BASE}/upload/${sessionId}`, formData, {
+          headers: { 
+            "Content-Type": "multipart/form-data", 
+            'Authorization': `Bearer ${token}` 
+          },
         });
-        setUploadedFiles((prev) => [...prev, { name: file.name, url: response.data.url }]);
+        // Salva o nome e o path retornado pelo backend para usar na avaliação
+        setUploadedFiles((prev) => [...prev, { name: file.name, path: response.data.path }]);
       } catch (error) {
         console.error("Erro ao fazer upload:", error);
+        alert(`Erro ao carregar o arquivo ${file.name}`);
       }
     }
+    setUploading(false);
   };
 
-  // Renderização de Estados de Autenticação
+  const removeFile = (index: number) => {
+    setUploadedFiles(prev => prev.filter((_, i) => i !== index));
+  };
+
   if (!token) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-950 dark:to-gray-900 p-4">
@@ -207,10 +221,8 @@ function AppContent(): JSX.Element {
     );
   }
 
-  // --- Layout do Dashboard Principal ---
   return (
     <div className="flex h-screen bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 overflow-hidden transition-colors">
-      {/* Sidebar de Histórico */}
       <aside className={`${historicoAberto ? "w-72" : "w-16"} bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 transition-all duration-300 flex flex-col z-20`}>
         <div className="p-4 border-b dark:border-gray-800 flex items-center justify-between">
           {historicoAberto && <span className="font-bold flex items-center gap-2"><HistoryIcon size={18}/> Histórico</span>}
@@ -234,7 +246,6 @@ function AppContent(): JSX.Element {
         )}
       </aside>
 
-      {/* Área de Conteúdo */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="h-16 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between px-6">
           <div className="flex items-center gap-3">
@@ -257,9 +268,7 @@ function AppContent(): JSX.Element {
         </header>
 
         <main className="flex-1 p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 overflow-hidden">
-          {/* Coluna de Inputs e Chat */}
           <section className="flex flex-col gap-6 overflow-y-auto pr-2 custom-scrollbar">
-            {/* Bloco de Nova Auditoria */}
             <div className="bg-white dark:bg-gray-900 p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-4">
               <h2 className="text-lg font-bold">Nova Auditoria</h2>
               <input 
@@ -274,37 +283,46 @@ function AppContent(): JSX.Element {
                 value={fontes}
                 onChange={e => setFontes(e.target.value)}
               />
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Ou faça upload de arquivos:</label>
-                <input
-                  type="file"
-                  multiple
-                  accept=".pdf,.docx,.txt,.md"
-                  onChange={(e) => handleFileUpload(e.target.files!)}
-                  className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-                />
-                {uploadedFiles.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-sm text-gray-600 dark:text-gray-400">Arquivos carregados:</p>
-                    {uploadedFiles.map((file, idx) => (
-                      <div key={idx} className="flex items-center gap-2 text-sm bg-gray-100 dark:bg-gray-800 p-2 rounded-lg">
-                        <FileIcon size={16} />
-                        <span>{file.name}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+              
+              {/* Área de Upload de Arquivos */}
+              <div className="space-y-3 p-4 border-2 border-dashed border-gray-200 dark:border-gray-700 rounded-xl">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-semibold">Documentos de Referência</label>
+                  <label className="cursor-pointer bg-blue-50 dark:bg-blue-900/30 text-blue-600 p-2 rounded-lg hover:bg-blue-100 transition-colors">
+                    <Upload size={18} className="inline mr-2" />
+                    <span className="text-xs uppercase font-bold">Selecionar</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.docx,.txt,.md"
+                      onChange={(e) => handleFileUpload(e.target.files!)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {uploading && <p className="text-xs text-blue-500 animate-pulse">Carregando arquivos...</p>}
+
+                <div className="flex flex-wrap gap-2">
+                  {uploadedFiles.map((file, idx) => (
+                    <div key={idx} className="flex items-center gap-2 text-xs bg-gray-100 dark:bg-gray-800 px-3 py-2 rounded-full border dark:border-gray-700">
+                      <FileIcon size={14} className="text-gray-500" />
+                      <span className="max-w-[120px] truncate">{file.name}</span>
+                      <button onClick={() => removeFile(idx)} className="hover:text-red-500"><X size={14} /></button>
+                    </div>
+                  ))}
+                </div>
               </div>
+
               <button 
                 onClick={handleAvaliacao} 
-                disabled={loading}
+                disabled={loading || uploading}
                 className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold disabled:opacity-50 transition-all flex items-center justify-center gap-2"
               >
                 {loading ? <div className="h-5 w-5 border-2 border-white/30 border-t-white animate-spin rounded-full"></div> : "Iniciar Avaliação de Privacidade"}
               </button>
             </div>
 
-            {/* Bloco de Chat IA */}
             <div className="flex-1 min-h-[400px] bg-white dark:bg-gray-900 rounded-2xl border dark:border-gray-800 flex flex-col shadow-sm overflow-hidden">
               <div className="p-4 border-b dark:border-gray-800 font-bold flex items-center gap-2">
                 <MessageSquare size={18} className="text-blue-600"/> Assistente de Auditoria
@@ -333,7 +351,6 @@ function AppContent(): JSX.Element {
             </div>
           </section>
 
-          {/* Coluna do Relatório Markdown */}
           <section className="bg-white dark:bg-gray-900 rounded-2xl border dark:border-gray-800 shadow-sm flex flex-col overflow-hidden">
             <div className="p-4 border-b dark:border-gray-800 flex justify-between items-center bg-white dark:bg-gray-900 z-10">
               <h2 className="font-bold">Relatório de Conformidade</h2>
@@ -376,7 +393,6 @@ function AppContent(): JSX.Element {
   );
 }
 
-// App exportado com ThemeProvider ao redor para não haver erro branco quando o App for usado diretamente
 export default function App(): JSX.Element {
   return (
     <ThemeProvider>

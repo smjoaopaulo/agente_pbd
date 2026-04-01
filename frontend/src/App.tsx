@@ -2,10 +2,10 @@
 
 import React, { useMemo, useState, useEffect, createContext, useContext } from "react";
 import axios from "axios";
-import { signIn, signOut, useSession, SessionProvider } from "next-auth/react";
 import {
   Shield, Moon, Sun, MessageSquare, History as HistoryIcon,
-  Download, ChevronLeft, ChevronRight, Send, LogOut, User, Lock, LogIn, X
+  Download, ChevronLeft, ChevronRight, Send, Upload, X,
+  FileIcon, LogOut, User, Lock, LogIn
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -45,19 +45,7 @@ const useTheme = () => {
 };
 
 // --- Componente Principal ---
-export default function AppWrapper() {
-  return (
-    // O basePath="/api/auth" é CRÍTICO para evitar erros 404 no Railway
-    <SessionProvider basePath="/api/auth" refetchOnWindowFocus={false}>
-      <ThemeProvider>
-        <AppContent />
-      </ThemeProvider>
-    </SessionProvider>
-  );
-}
-
-function AppContent(): JSX.Element {
-  const { data: session, status } = useSession();
+export default function App(): JSX.Element {
   const { theme, toggle } = useTheme();
   
   const sessionId = useMemo(() => "sess_" + Math.random().toString(36).slice(2, 10), []);
@@ -77,6 +65,8 @@ function AppContent(): JSX.Element {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [token, setToken] = useState<string | null>(localStorage.getItem("token"));
+  const [user, setUser] = useState<any>(null);
 
   // Monitorização da API Backend
   useEffect(() => {
@@ -98,20 +88,18 @@ function AppContent(): JSX.Element {
     e.preventDefault();
     setLoginError("");
     try {
-      const result = await signIn("credentials", {
+      const response = await axios.post(`${API_BASE}/login`, {
         username: username.trim(),
         password: password.trim(),
-        redirect: false,
       });
-
-      if (result?.error) {
-        setLoginError("Credenciais inválidas. Verifique o utilizador e a senha.");
-      } else {
-        // Força o recarregamento para validar os cookies no domínio do Railway
-        window.location.href = "/";
-      }
-    } catch (err) {
-      setLoginError("Erro na ligação com o servidor de autenticação.");
+      const { access_token } = response.data;
+      setToken(access_token);
+      setUser({ name: username });
+      localStorage.setItem("token", access_token);
+      // Força o recarregamento para validar
+      window.location.href = "/";
+    } catch (err: any) {
+      setLoginError(err.response?.data?.detail || "Erro na ligação com o servidor.");
     }
   };
 
@@ -120,7 +108,6 @@ function AppContent(): JSX.Element {
     if (!nomeSolucao.trim()) return alert("Por favor, indique o nome da solução.");
     setLoading(true);
     try {
-      const token = (session as any)?.accessToken;
       const res = await axios.post(`${API_BASE}/avaliar_privacidade`, 
         { 
           session_id: sessionId, 
@@ -151,7 +138,6 @@ function AppContent(): JSX.Element {
     setChatMessages(prev => [...prev, { role: "user", content: userMsg }]);
     setChatInput("");
     try {
-      const token = (session as any)?.accessToken;
       const res = await axios.post(`${API_BASE}/chat`, 
         { session_id: sessionId, pergunta: userMsg },
         { headers: { 'Authorization': `Bearer ${token}` } }
@@ -163,15 +149,7 @@ function AppContent(): JSX.Element {
   };
 
   // Renderização de Estados de Autenticação
-  if (status === "loading") {
-    return (
-      <div className="flex h-screen items-center justify-center bg-gray-50 dark:bg-gray-950">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-blue-600"></div>
-      </div>
-    );
-  }
-
-  if (status === "unauthenticated" || !session) {
+  if (!token) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-950 dark:to-gray-900 p-4">
         <div className="bg-white dark:bg-gray-900 p-8 rounded-3xl shadow-2xl w-full max-w-md border dark:border-gray-800">
@@ -254,8 +232,8 @@ function AppContent(): JSX.Element {
               {theme === 'light' ? <Moon size={20}/> : <Sun className="text-yellow-400" size={20}/>}
             </button>
             <div className="h-6 w-px bg-gray-200 dark:bg-gray-800"></div>
-            <span className="text-sm font-medium hidden md:block">{session.user?.name}</span>
-            <button onClick={() => signOut({ callbackUrl: '/' })} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
+            <span className="text-sm font-medium hidden md:block">{user?.name}</span>
+            <button onClick={() => { setToken(null); setUser(null); localStorage.removeItem("token"); window.location.href = "/"; }} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
               <LogOut size={20} />
             </button>
           </div>

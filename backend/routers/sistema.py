@@ -1,12 +1,39 @@
-from fastapi import APIRouter
-from datetime import datetime
+from fastapi import APIRouter, HTTPException, status
+from datetime import datetime, timedelta
 from fastapi.encoders import jsonable_encoder
+from jose import jwt
+from config import JWT_SECRET, ALGORITHM
+from schemas import LoginRequest, LoginResponse, HealthResponse
 from ai_manager import initialize_ai_client, get_client, get_model, ensure_client_or_raise, ai_initialized
-from schemas import HealthResponse
 from memory_storage import sessions_data, historico_conversas
 from config import USE_PROXY, OPENAI_API_KEY, ANTHROPIC_API_KEY, logger
 
 router = APIRouter()
+
+# Credenciais fixas para demonstração (substitua por banco de dados em produção)
+VALID_USERS = {
+    "admin": "admin123",
+    "user": "password"
+}
+
+@router.post("/login", response_model=LoginResponse)
+def login(request: LoginRequest):
+    """Autenticação de usuário"""
+    if request.username not in VALID_USERS or VALID_USERS[request.username] != request.password:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Credenciais inválidas"
+        )
+    
+    # Criar token JWT
+    expire = datetime.utcnow() + timedelta(hours=24)
+    to_encode = {
+        "email": request.username + "@example.com",  # Simular email
+        "exp": expire
+    }
+    token = jwt.encode(to_encode, JWT_SECRET, algorithm=ALGORITHM)
+    
+    return LoginResponse(access_token=token, token_type="bearer")
 
 @router.get("/", response_model=HealthResponse)
 @router.get("/health", response_model=HealthResponse)

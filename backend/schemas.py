@@ -41,3 +41,11 @@ class HealthResponse(BaseModel):
     api_key_configured: bool
     ai_client_initialized: bool
     model_name: Optional[str] = None
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str

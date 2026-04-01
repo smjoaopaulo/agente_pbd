@@ -52,16 +52,16 @@ export const authOptions: NextAuthOptions = {
   secret: NEXTAUTH_SECRET,
   useSecureCookies: useSecureCookies,
   cookies: {
-    sessionToken: {
-      name: useSecureCookies ? `__Secure-next-auth.session-token` : `next-auth.session-token`,
-      options: {
-        httpOnly: true,
-        sameSite: "lax",
-        path: "/",
-        secure: useSecureCookies,
-      },
+  sessionToken: {
+    name: `next-auth.session-token`, // Remova o prefixo dinâmico
+    options: {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      secure: true, // Sempre true, já que o Railway provê HTTPS
     },
   },
+},
   pages: {
     signIn: "/", 
     error: "/", // Redireciona para a home em caso de erro para evitar a tela de erro do sistema

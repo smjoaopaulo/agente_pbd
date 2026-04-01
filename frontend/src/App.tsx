@@ -60,6 +60,7 @@ function AppContent(): JSX.Element {
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [apiStatus, setApiStatus] = useState<"online" | "offline">("offline");
+  const [uploadedFiles, setUploadedFiles] = useState<any[]>([]);
 
   // Estados de Login
   const [username, setUsername] = useState("");
@@ -112,7 +113,7 @@ function AppContent(): JSX.Element {
         { 
           session_id: sessionId, 
           nome_solucao: nomeSolucao, 
-          fontes: fontes.split("\n").filter(f => f.trim() !== "") 
+          fontes: fontes.split("\n").filter(f => f.trim() !== "").concat(uploadedFiles.map(f => f.url))
         },
         { headers: { 'Authorization': `Bearer ${token}` } }
       );
@@ -145,6 +146,22 @@ function AppContent(): JSX.Element {
       setChatMessages(prev => [...prev, { role: "assistant", content: res.data?.resposta }]);
     } catch {
       setChatMessages(prev => [...prev, { role: "assistant", content: "Erro ao processar resposta do chat." }]);
+    }
+  };
+
+  const handleFileUpload = async (files: FileList) => {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const formData = new FormData();
+      formData.append("file", file);
+      try {
+        const response = await axios.post(`${API_BASE}/upload`, formData, {
+          headers: { "Content-Type": "multipart/form-data", 'Authorization': `Bearer ${token}` },
+        });
+        setUploadedFiles((prev) => [...prev, { name: file.name, url: response.data.url }]);
+      } catch (error) {
+        console.error("Erro ao fazer upload:", error);
+      }
     }
   };
 
@@ -257,6 +274,27 @@ function AppContent(): JSX.Element {
                 value={fontes}
                 onChange={e => setFontes(e.target.value)}
               />
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Ou faça upload de arquivos:</label>
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.txt,.md"
+                  onChange={(e) => handleFileUpload(e.target.files!)}
+                  className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                />
+                {uploadedFiles.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Arquivos carregados:</p>
+                    {uploadedFiles.map((file, idx) => (
+                      <div key={idx} className="flex items-center gap-2 text-sm bg-gray-100 dark:bg-gray-800 p-2 rounded-lg">
+                        <FileIcon size={16} />
+                        <span>{file.name}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button 
                 onClick={handleAvaliacao} 
                 disabled={loading}

@@ -12,8 +12,7 @@ router = APIRouter()
 
 # Credenciais fixas para demonstração (substitua por banco de dados em produção)
 VALID_USERS = {
-    "admin": "admin123",
-    "user": "password"
+    "Privacidade": "A7#k9@Q2"
 }
 
 @router.post("/login", response_model=LoginResponse)

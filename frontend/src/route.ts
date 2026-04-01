@@ -2,13 +2,13 @@ import NextAuth, { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { sign } from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET || "sua_chave_secreta_padrao_local";
-const NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || "chave_aleatoria_para_cookies";
+const JWT_SECRET = process.env.JWT_SECRET || "chave_provisoria_local";
+const NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || "segredo_provisorio_local";
 
 export const authOptions: NextAuthOptions = {
   session: {
     strategy: "jwt",
-    maxAge: 24 * 60 * 60, 
+    maxAge: 24 * 60 * 60, // 24 horas
   },
   providers: [
     CredentialsProvider({
@@ -18,7 +18,7 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Senha", type: "password" }
       },
       async authorize(credentials) {
-        // Agora lerá corretamente 'Privacidade' após você renomear a variável no Railway
+        // Agora lerá 'Privacidade' e 'A7#k9@Q2' das suas variáveis
         const ADMIN_USER = process.env.ADMIN_USER || "auditor";
         const ADMIN_PASS = process.env.ADMIN_PASS || "senha123";
 
@@ -50,7 +50,7 @@ export const authOptions: NextAuthOptions = {
     }
   },
   secret: NEXTAUTH_SECRET,
-  // Simplificação de cookies para garantir funcionamento no Railway
+  // Forçamos o uso de cookies seguros e SameSite Lax para o Railway
   cookies: {
     sessionToken: {
       name: `next-auth.session-token`,
@@ -63,8 +63,8 @@ export const authOptions: NextAuthOptions = {
     },
   },
   pages: {
-    signIn: "/", 
-    error: "/", 
+    signIn: "/",
+    error: "/api/auth/error", 
   },
   debug: true, 
 };

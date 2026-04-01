@@ -8,3 +8,6 @@ __pycache__/
 .vscode/
 .idea/
 node_modules/
+.venv/
+backend/.venv/
+backend/venv/

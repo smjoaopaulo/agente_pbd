@@ -20,6 +20,7 @@ tiktoken
 # Extração de Documentos (PDF, DOCX)
 pymupdf
 python-docx
+pdfplumber
 
 # Extração Web e Parsing (Essencial para Salesbud)
 playwright

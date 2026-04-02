@@ -1,5 +1,5 @@
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, status
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, status, UploadFile, File
 from fastapi.responses import JSONResponse
 from urllib.parse import urljoin
 from jose import jwt, JWTError
@@ -22,7 +22,8 @@ from ai_manager import ensure_client_or_raise, get_client, get_model
 from rag_chatbot import (
     criar_chatbot,
     responder_qa_chain,
-    carregar_fontes_web_paginadas
+    carregar_fontes_web_paginadas,
+    extrair_texto_arquivo
 )
 
 router = APIRouter()
@@ -31,7 +32,7 @@ MAX_CONTEXT_CHARS = 60000
 MAX_HISTORY = 10
 
 # ==========================================
-# SEGURANÇA: VALIDAÇÃO DE TOKEN (Adicionado para Autenticação)
+# SEGURANÇA: VALIDAÇÃO DE TOKEN
 # ==========================================
 
 security = HTTPBearer()
@@ -226,7 +227,7 @@ Plano de ação:
 """
 
 # ==========================================
-# ENDPOINT PRINCIPAL (Protegido com user_email)
+# ENDPOINT PRINCIPAL
 # ==========================================
 
 @router.post("/avaliar_privacidade", response_model=AvaliacaoResponse)
@@ -235,12 +236,12 @@ async def avaliar_privacidade(
     background_tasks: BackgroundTasks, 
     user_email: str = Depends(validar_token_jwt)
 ):
-
     ensure_client_or_raise()
     client = get_client()
     model = get_model()
     background_tasks.add_task(cleanup_old_sessions)
 
+    # Recupera textos de arquivos da sessão
     dados_sessao = sessions_data.get(request.session_id, {})
     conteudo_contexto = dados_sessao.get("conteudo_arquivo", "")
 
@@ -323,3 +324,20 @@ async def obter_ajuda():
         "frameworks": ["LGPD", "NIST Privacy Framework", "NIST AI RMF"],
         "dica": "Minha limpeza de dados remove ruídos como '' ou caracteres de escape para garantir precisão total."
     }
+
+@router.post("/upload/{session_id}")
+async def upload_arquivo(session_id: str, file: UploadFile = File(...), user_email: str = Depends(validar_token_jwt)):
+    # Extrai texto de arquivos carregados (PDF/Docx/TXT)
+    texto = extrair_texto_arquivo(file)
+    if not texto:
+        raise HTTPException(status_code=400, detail="Não foi possível extrair texto do arquivo.")
+    
+    # Armazena o texto na sessão para ser usado pelo avaliar_privacidade
+    if session_id not in sessions_data:
+        sessions_data[session_id] = {}
+    
+    # Acumula o texto se houver múltiplos uploads
+    conteudo_anterior = sessions_data[session_id].get("conteudo_arquivo", "")
+    sessions_data[session_id]["conteudo_arquivo"] = conteudo_anterior + "\n\n" + texto
+    
+    return {"status": "sucesso", "filename": file.filename}

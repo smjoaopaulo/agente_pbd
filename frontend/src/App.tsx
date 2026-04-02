@@ -10,6 +10,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+// Configuração da API baseando-se no ambiente
 const getApiBase = (): string => {
   if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE as string;
   return 'https://agentepbd-production.up.railway.app';
@@ -46,8 +47,11 @@ const useTheme = () => {
 // --- Componente Principal ---
 function AppContent(): JSX.Element {
   const { theme, toggle } = useTheme();
+  
+  // O sessionId é fixo por carregamento de página para vincular uploads ao relatório
   const sessionId = useMemo(() => "sess_" + Math.random().toString(36).slice(2, 10), []);
 
+  // Estados da Aplicação
   const [nomeSolucao, setNomeSolucao] = useState("");
   const [fontes, setFontes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -62,16 +66,17 @@ function AppContent(): JSX.Element {
   const [uploadedFiles, setUploadedFiles] = useState<{name: string, path: string}[]>([]);
   const [uploading, setUploading] = useState(false);
 
+  // Estados de Login
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
-  const [token, setToken] = useState<string | null>(localStorage.getItem("token"));
-  const [user, setUser] = useState<any>(null);
+  const [token, setToken] = useState<string | null>(typeof window !== 'undefined' ? localStorage.getItem("token") : null);
 
+  // Monitorização da API Backend
   useEffect(() => {
     const check = async () => {
       try { 
-        await axios.get(`${API_BASE}/`); 
+        await axios.get(`${API_BASE}/health`); 
         setApiStatus("online"); 
       } catch { 
         setApiStatus("offline"); 
@@ -82,6 +87,7 @@ function AppContent(): JSX.Element {
     return () => clearInterval(id);
   }, []);
 
+  // Lógica de Autenticação para o endpoint /login do FastAPI
   const handleManualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -92,19 +98,16 @@ function AppContent(): JSX.Element {
       });
       const { access_token } = response.data;
       setToken(access_token);
-      setUser({ name: username });
       localStorage.setItem("token", access_token);
-      window.location.href = "/";
     } catch (err: any) {
       setLoginError(err.response?.data?.detail || "Erro na ligação com o servidor.");
     }
   };
 
-  // Lógica de Auditoria Ajustada para incluir referências de arquivos
+  // Lógica de Auditoria Ajustada para vincular o sessionId
   const handleAvaliacao = async () => {
     if (!nomeSolucao.trim()) return alert("Por favor, indique o nome da solução.");
     
-    // Verifica se há pelo menos uma fonte (texto ou arquivo)
     const linksArr = fontes.split("\n").filter(f => f.trim() !== "");
     if (linksArr.length === 0 && uploadedFiles.length === 0) {
       return alert("Forneça pelo menos um link ou um arquivo para análise.");
@@ -116,8 +119,7 @@ function AppContent(): JSX.Element {
         { 
           session_id: sessionId, 
           nome_solucao: nomeSolucao, 
-          fontes: linksArr,
-          arquivos: uploadedFiles.map(f => f.path) // Envia caminhos dos arquivos salvos no servidor
+          fontes: linksArr
         },
         { headers: { 'Authorization': `Bearer ${token}` } }
       );
@@ -152,7 +154,7 @@ function AppContent(): JSX.Element {
     }
   };
 
-  // Upload individual ou múltiplo para o endpoint do backend
+  // Upload para o endpoint especializado que armazena o texto no backend
   const handleFileUpload = async (files: FileList) => {
     setUploading(true);
     for (let i = 0; i < files.length; i++) {
@@ -166,8 +168,7 @@ function AppContent(): JSX.Element {
             'Authorization': `Bearer ${token}` 
           },
         });
-        // Salva o nome e o path retornado pelo backend para usar na avaliação
-        setUploadedFiles((prev) => [...prev, { name: file.name, path: response.data.path }]);
+        setUploadedFiles((prev) => [...prev, { name: file.name, path: response.data.filename }]);
       } catch (error) {
         console.error("Erro ao fazer upload:", error);
         alert(`Erro ao carregar o arquivo ${file.name}`);
@@ -180,20 +181,25 @@ function AppContent(): JSX.Element {
     setUploadedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
+  const handleLogout = () => {
+    setToken(null);
+    localStorage.removeItem("token");
+  };
+
   if (!token) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-950 dark:to-gray-900 p-4">
-        <div className="bg-white dark:bg-gray-900 p-8 rounded-3xl shadow-2xl w-full max-w-md border dark:border-gray-800">
+        <div className="bg-white dark:bg-gray-900 p-8 rounded-3xl shadow-2xl w-full max-w-md border dark:border-gray-800 transition-all">
           <div className="text-center mb-8">
             <Shield className="w-16 h-16 text-blue-600 mx-auto mb-4" />
-            <h1 className="text-2xl font-bold dark:text-white">Portal do Auditor</h1>
+            <h1 className="text-2xl font-bold dark:text-white tracking-tight">Portal do Auditor</h1>
             <p className="text-gray-500 dark:text-gray-400 mt-2">Acesso Restrito - Agente PBD</p>
           </div>
           <form onSubmit={handleManualLogin} className="space-y-4">
             <div className="relative">
               <User className="absolute left-3 top-3.5 text-gray-400" size={18} />
               <input 
-                className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none focus:ring-2 ring-blue-500"
+                className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none focus:ring-2 ring-blue-500 text-sm"
                 placeholder="Utilizador" 
                 value={username} 
                 onChange={e => setUsername(e.target.value)} 
@@ -203,7 +209,7 @@ function AppContent(): JSX.Element {
             <div className="relative">
               <Lock className="absolute left-3 top-3.5 text-gray-400" size={18} />
               <input 
-                className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none focus:ring-2 ring-blue-500"
+                className="w-full pl-10 p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none focus:ring-2 ring-blue-500 text-sm"
                 type="password" 
                 placeholder="Senha" 
                 value={password} 
@@ -211,7 +217,7 @@ function AppContent(): JSX.Element {
                 required 
               />
             </div>
-            {loginError && <div className="text-red-500 text-sm font-medium bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-100 dark:border-red-800">{loginError}</div>}
+            {loginError && <div className="text-red-500 text-xs font-medium bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-100 dark:border-red-800">{loginError}</div>}
             <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2">
               <LogIn size={20} /> Entrar no Sistema
             </button>
@@ -225,7 +231,7 @@ function AppContent(): JSX.Element {
     <div className="flex h-screen bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 overflow-hidden transition-colors">
       <aside className={`${historicoAberto ? "w-72" : "w-16"} bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 transition-all duration-300 flex flex-col z-20`}>
         <div className="p-4 border-b dark:border-gray-800 flex items-center justify-between">
-          {historicoAberto && <span className="font-bold flex items-center gap-2"><HistoryIcon size={18}/> Histórico</span>}
+          {historicoAberto && <span className="font-bold flex items-center gap-2 text-sm"><HistoryIcon size={18}/> Histórico</span>}
           <button onClick={() => setHistoricoAberto(!historicoAberto)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg">
             {historicoAberto ? <ChevronLeft size={20}/> : <ChevronRight size={20}/>}
           </button>
@@ -238,7 +244,7 @@ function AppContent(): JSX.Element {
                 onClick={() => setResultado(item.resultado)}
                 className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer border dark:border-gray-700 transition-colors"
               >
-                <p className="font-bold text-sm truncate">{item.solucao}</p>
+                <p className="font-bold text-xs truncate">{item.solucao}</p>
                 <p className="text-[10px] text-gray-500">{item.data}</p>
               </div>
             ))}
@@ -260,8 +266,7 @@ function AppContent(): JSX.Element {
               {theme === 'light' ? <Moon size={20}/> : <Sun className="text-yellow-400" size={20}/>}
             </button>
             <div className="h-6 w-px bg-gray-200 dark:bg-gray-800"></div>
-            <span className="text-sm font-medium hidden md:block">{user?.name}</span>
-            <button onClick={() => { setToken(null); setUser(null); localStorage.removeItem("token"); window.location.href = "/"; }} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
+            <button onClick={handleLogout} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
               <LogOut size={20} />
             </button>
           </div>
@@ -272,43 +277,34 @@ function AppContent(): JSX.Element {
             <div className="bg-white dark:bg-gray-900 p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-800 space-y-4">
               <h2 className="text-lg font-bold">Nova Auditoria</h2>
               <input 
-                className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none"
+                className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none text-sm"
                 placeholder="Nome da Solução/App..." 
                 value={nomeSolucao} 
                 onChange={e => setNomeSolucao(e.target.value)} 
               />
               <textarea 
-                className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none h-32 resize-none"
+                className="w-full p-3 bg-gray-50 dark:bg-gray-800 border rounded-xl dark:border-gray-700 outline-none h-32 resize-none text-sm"
                 placeholder="Introduza os links das fontes (um por linha)..."
                 value={fontes}
                 onChange={e => setFontes(e.target.value)}
               />
               
-              {/* Área de Upload de Arquivos */}
               <div className="space-y-3 p-4 border-2 border-dashed border-gray-200 dark:border-gray-700 rounded-xl">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-semibold">Documentos de Referência</label>
+                  <label className="text-xs font-semibold uppercase tracking-wider">Documentos de Referência (PDF/Docx)</label>
                   <label className="cursor-pointer bg-blue-50 dark:bg-blue-900/30 text-blue-600 p-2 rounded-lg hover:bg-blue-100 transition-colors">
                     <Upload size={18} className="inline mr-2" />
-                    <span className="text-xs uppercase font-bold">Selecionar</span>
-                    <input
-                      type="file"
-                      multiple
-                      accept=".pdf,.docx,.txt,.md"
-                      onChange={(e) => handleFileUpload(e.target.files!)}
-                      className="hidden"
-                    />
+                    <span className="text-[10px] uppercase font-bold">Selecionar</span>
+                    <input type="file" multiple accept=".pdf,.docx,.txt" onChange={(e) => handleFileUpload(e.target.files!)} className="hidden" />
                   </label>
                 </div>
-
-                {uploading && <p className="text-xs text-blue-500 animate-pulse">Carregando arquivos...</p>}
-
+                {uploading && <p className="text-[10px] text-blue-500 animate-pulse font-bold uppercase tracking-widest">A extrair texto dos arquivos...</p>}
                 <div className="flex flex-wrap gap-2">
                   {uploadedFiles.map((file, idx) => (
-                    <div key={idx} className="flex items-center gap-2 text-xs bg-gray-100 dark:bg-gray-800 px-3 py-2 rounded-full border dark:border-gray-700">
-                      <FileIcon size={14} className="text-gray-500" />
+                    <div key={idx} className="flex items-center gap-2 text-[10px] bg-gray-100 dark:bg-gray-800 px-3 py-2 rounded-full border dark:border-gray-700 group transition-all">
+                      <FileIcon size={12} className="text-gray-500" />
                       <span className="max-w-[120px] truncate">{file.name}</span>
-                      <button onClick={() => removeFile(idx)} className="hover:text-red-500"><X size={14} /></button>
+                      <button onClick={() => removeFile(idx)} className="text-gray-400 hover:text-red-500"><X size={12} /></button>
                     </div>
                   ))}
                 </div>
@@ -317,20 +313,23 @@ function AppContent(): JSX.Element {
               <button 
                 onClick={handleAvaliacao} 
                 disabled={loading || uploading}
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold disabled:opacity-50 transition-all flex items-center justify-center gap-2"
               >
-                {loading ? <div className="h-5 w-5 border-2 border-white/30 border-t-white animate-spin rounded-full"></div> : "Iniciar Avaliação de Privacidade"}
+                {loading ? <div className="h-5 w-5 border-2 border-white/30 border-t-white animate-spin rounded-full"></div> : "Gerar Relatório de Privacidade"}
               </button>
             </div>
 
             <div className="flex-1 min-h-[400px] bg-white dark:bg-gray-900 rounded-2xl border dark:border-gray-800 flex flex-col shadow-sm overflow-hidden">
-              <div className="p-4 border-b dark:border-gray-800 font-bold flex items-center gap-2">
-                <MessageSquare size={18} className="text-blue-600"/> Assistente de Auditoria
+              <div className="p-4 border-b dark:border-gray-800 font-bold text-sm flex items-center gap-2">
+                <MessageSquare size={18} className="text-blue-600"/> Chat Auditor
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50/50 dark:bg-gray-950/50">
+                {chatMessages.length === 0 && (
+                   <p className="text-center text-xs text-gray-400 mt-10">Inicie uma auditoria para tirar dúvidas sobre as evidências.</p>
+                )}
                 {chatMessages.map((msg, i) => (
                   <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[85%] p-3 rounded-2xl text-sm ${msg.role === 'user' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-gray-800 shadow-sm border dark:border-gray-700'}`}>
+                    <div className={`max-w-[85%] p-3 rounded-2xl text-xs ${msg.role === 'user' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-gray-800 shadow-sm border dark:border-gray-700'}`}>
                       <ReactMarkdown>{msg.content}</ReactMarkdown>
                     </div>
                   </div>
@@ -338,8 +337,8 @@ function AppContent(): JSX.Element {
               </div>
               <div className="p-4 border-t dark:border-gray-800 flex gap-2">
                 <input 
-                  className="flex-1 bg-gray-50 dark:bg-gray-800 border dark:border-gray-700 rounded-xl px-4 text-sm outline-none"
-                  placeholder="Dúvida sobre os requisitos..."
+                  className="flex-1 bg-gray-50 dark:bg-gray-800 border dark:border-gray-700 rounded-xl px-4 text-xs outline-none focus:ring-1 ring-blue-500"
+                  placeholder="Perguntar sobre as evidências..."
                   value={chatInput}
                   onChange={e => setChatInput(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && handleSendChat()}
@@ -353,7 +352,7 @@ function AppContent(): JSX.Element {
 
           <section className="bg-white dark:bg-gray-900 rounded-2xl border dark:border-gray-800 shadow-sm flex flex-col overflow-hidden">
             <div className="p-4 border-b dark:border-gray-800 flex justify-between items-center bg-white dark:bg-gray-900 z-10">
-              <h2 className="font-bold">Relatório de Conformidade</h2>
+              <h2 className="font-bold text-sm">Relatório de Auditoria</h2>
               <button 
                 onClick={() => window.open(`${API_BASE}/download_relatorio?session_id=${sessionId}&format=pdf`)}
                 disabled={!resultado}
@@ -364,25 +363,24 @@ function AppContent(): JSX.Element {
             </div>
             <div className="flex-1 overflow-y-auto p-6 bg-gray-50/30 dark:bg-gray-950/30 custom-scrollbar">
               {resultado ? (
-                <div className="prose dark:prose-invert max-w-none">
+                <div className="prose prose-sm dark:prose-invert max-w-none">
                   <ReactMarkdown 
                     remarkPlugins={[remarkGfm]}
                     components={{
-                      h1: ({node, ...props}) => <h1 className="text-xl font-black text-blue-600 border-b pb-2 mb-4" {...props} />,
-                      h2: ({node, ...props}) => <h2 className="text-lg font-bold text-indigo-500 mt-6 mb-2" {...props} />,
-                      table: ({node, ...props}) => <div className="my-4 overflow-x-auto"><table className="w-full text-xs border-collapse border border-gray-300 dark:border-gray-700" {...props} /></div>,
+                      h1: ({node, ...props}) => <h1 className="text-lg font-black text-blue-600 border-b pb-2 mb-4" {...props} />,
+                      h2: ({node, ...props}) => <h2 className="text-base font-bold text-indigo-500 mt-6 mb-2" {...props} />,
+                      table: ({node, ...props}) => <div className="my-4 overflow-x-auto"><table className="w-full text-[10px] border-collapse border border-gray-300 dark:border-gray-700" {...props} /></div>,
                       th: ({node, ...props}) => <th className="bg-gray-100 dark:bg-gray-800 p-2 border border-gray-300 dark:border-gray-700 font-bold" {...props} />,
                       td: ({node, ...props}) => <td className="p-2 border border-gray-300 dark:border-gray-700" {...props} />,
-                      ul: ({node, ...props}) => <ul className="list-disc pl-5 space-y-1 mb-4" {...props} />,
                     }}
                   >
                     {resultado}
                   </ReactMarkdown>
                 </div>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center text-gray-400 opacity-30">
+                <div className="h-full flex flex-col items-center justify-center text-gray-400 opacity-20">
                   <Shield size={80} className="mb-4" />
-                  <p className="font-medium">Nenhum relatório gerado para esta sessão.</p>
+                  <p className="font-medium text-xs">Nenhum relatório gerado para esta sessão.</p>
                 </div>
               )}
             </div>

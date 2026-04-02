@@ -116,15 +116,14 @@ def sanitizar_texto(texto: str) -> str:
 
 def gerar_contexto_para_relatorio(chain):
     perguntas = [
-        "Quem é o fornecedor da solução?",
-        "Quais dados pessoais são coletados?",
-        "Qual a finalidade do tratamento de dados?",
-        "Existe política de privacidade?",
-        "Onde a infraestrutura está localizada?",
-        "Quais medidas de segurança são descritas?",
-        "A solução utiliza inteligência artificial?",
-        "Há transferência internacional de dados?",
-        "Existem subprocessadores ou parceiros?"
+        "Quem é o fornecedor e qual o endereço da sede?",
+        "A solução é SaaS ou IA?",
+        "Quais são os nomes de TODOS os subprocessadores e ferramentas de terceiros citados?",
+        "Quais são as medidas de segurança técnicas e organizacionais (criptografia, backup, etc)?",
+        "Onde os dados são armazenados e para onde são transferidos internacionalmente?",
+        "Qual o prazo de retenção de dados e política de exclusão por inatividade?",
+        "Quais dados pessoais e sensíveis são coletados?",
+        "Como a IA é governada e quais os direitos de revisão de decisões automatizadas?"
     ]
     respostas = []
     for pergunta in perguntas:
@@ -144,52 +143,49 @@ def gerar_contexto_para_relatorio(chain):
 def gerar_prompt_avaliacao(nome_solucao: str, fontes: list, contexto: str):
     fontes_txt = "\n".join([f"{i+1}. {f}" for i,f in enumerate(fontes)])
     return f"""
-Você é um **auditor sênior de privacidade, LGPD e AI Governance**.
-Sua tarefa é avaliar a solução **{nome_solucao}** usando **exclusivamente as evidências fornecidas abaixo**.
-Nunca invente informações.
-Se algo não estiver presente nas evidências, escreva:
-"Não identificado na documentação analisada."
+Você é um **auditor sênior de privacidade, LGPD e AI Governance**, especialista em análise de evidências documentais e conformidade regulatória.
+Sua tarefa é realizar uma auditoria profunda na solução **{nome_solucao}** baseando-se **exclusivamente** no contexto fornecido abaixo.
+
+### DIRETRIZES DE AUDITORIA (Rigor Técnico):
+1. **Identificação de Evidências Implícitas**: Seja minucioso. Informações sobre infraestrutura e segurança muitas vezes não estão em seções óbvias, mas aparecem em "Transferência Internacional", "Relação com Terceiros" ou no rodapé/introdução (ex: endereço da sede).
+2. **Mapeamento de Subprocessadores**: Identifique todos os parceiros tecnológicos e ferramentas de terceiros mencionados (ex: AWS, Stripe, Google, DigitalOcean, Cloudflare). Se uma ferramenta é citada como prestadora de serviço ou suporte, ela é um Suboperador/Subprocessador.
+3. **Localização e Infraestrutura**: Utilize a sede da empresa e os provedores de nuvem citados para determinar a localização da infraestrutura. Se o documento cita sede em NY/EUA e uso de AWS/DigitalOcean, a infraestrutura é internacional nestas jurisdições.
+4. **Segurança da Informação**: Procure por listas de medidas técnicas. Não ignore termos como "criptografia", "backup", "controle de acesso", "confidencialidade" ou "recuperação de desastres".
+5. **Rigor de Resposta**: Se, após análise exaustiva de todo o contexto, a informação realmente não constar, escreva exatamente: "Não identificado na documentação analisada."
+
 ---
 # FONTES ANALISADAS
 {fontes_txt}
+
 ---
-# EVIDÊNCIAS EXTRAÍDAS DAS FONTES
+# EVIDÊNCIAS EXTRAÍDAS DAS FONTES (CONTEXTO RAG)
 {contexto}
+
 ---
-# ETAPA 1 — EXTRAÇÃO DE EVIDÊNCIAS
-Analise as evidências e identifique as seguintes informações.
-Fornecedor:
-Categoria da solução:
-Tipo de tecnologia (SaaS, IA, API etc):
-Localização da infraestrutura:
-Subprocessadores:
-Dados pessoais coletados:
-Finalidade do tratamento:
-Dados sensíveis:
-Uso de IA:
-Medidas de segurança:
-Transferência internacional de dados:
----
-# ETAPA 2 — RELATÓRIO DE AVALIAÇÃO
-Utilizando **apenas as evidências identificadas acima**, gere o relatório.
-## 1. PERFIL DA SOLUÇÃO
-### Identificação
-Nome da solução: {nome_solucao}
-Fornecedor:
-Categoria:
-Tecnologia:
-### Tratamento de dados
-Finalidade:
-Dados pessoais coletados:
-Dados sensíveis:
-Volumetria:
-### Infraestrutura
-Localização:
-Armazenamento:
-Subprocessadores:
----
-## 2. SCORE LGPD
-| Princípio | Avaliação | Justificativa |
+# ESTRUTURA DO OUTPUT OBRIGATÓRIA
+
+## ETAPA 1 — EXTRAÇÃO DE EVIDÊNCIAS
+**Fornecedor:** (Nome completo da empresa e endereço da sede/CNPJ se disponível)
+**Categoria da solução:** (Ex: Assistente Virtual de IA, Plataforma SaaS, etc)
+**Tipo de tecnologia:** (SaaS, IA, API, etc)
+**Localização da infraestrutura:** (Países e Provedores de Hospedagem/Cloud identificados)
+**Subprocessadores:** (Liste todos os parceiros e ferramentas de terceiros identificados)
+**Dados pessoais coletados:** (Liste as categorias: cadastrais, financeiros, identificadores eletrônicos, etc)
+**Finalidade do tratamento:** (Descreva os objetivos principais do uso dos dados)
+**Dados sensíveis:** (Identifique se há coleta ou menção a dados sensíveis/biométricos)
+**Uso de IA:** (Descreva como a IA é aplicada e se há menção a modelos éticos)
+**Medidas de segurança:** (Liste as medidas técnicas e organizacionais encontradas)
+**Transferência internacional de dados:** (Identifique países de destino e mecanismos como Cláusulas Padrão/SCCs)
+
+## ETAPA 2 — RELATÓRIO DE AVALIAÇÃO (Markdown)
+
+### 1. PERFIL DA SOLUÇÃO
+**Identificação**: Nome, Fornecedor e Sede.
+**Tratamento de Dados**: Resumo de dados, finalidade e volumetria (se citada).
+**Infraestrutura**: Localização, armazenamento e parceiros críticos.
+
+### 2. SCORE LGPD
+| Princípio | Avaliação | Justificativa Técnica |
 |---|---|---|
 | Minimização | | |
 | Finalidade | | |
@@ -197,33 +193,31 @@ Subprocessadores:
 | Segurança | | |
 | Transparência | | |
 | Direitos do titular | | |
----
-## 3. NIST PRIVACY FRAMEWORK
+
+### 3. NIST PRIVACY FRAMEWORK
 | Função | Status | Justificativa |
 |---|---|---|
 | IDENTIFY | | |
 | GOVERN | | |
 | CONTROL | | |
 | PROTECT | | |
----
-## 4. NIST AI RISK MANAGEMENT
-- Viés algorítmico:
-- Explicabilidade:
-- Segurança adversarial:
-- Governança do modelo:
----
-## 5. MATRIZ DE RISCO
-| Risco | Severidade | Recomendação |
+
+### 4. NIST AI RISK MANAGEMENT
+- **Viés algorítmico**:
+- **Explicabilidade**:
+- **Segurança adversarial**:
+- **Governança do modelo**:
+
+### 5. MATRIZ DE RISCO
+| Risco Identificado | Severidade | Recomendação de Mitigação |
 |---|---|---|
----
-## 6. CONCLUSÃO
-Status final:
-Aprovada / Aprovada com ressalvas / Reprovada
-Justificativa técnica:
-Plano de ação:
-1.
-2.
-3.
+
+### 6. CONCLUSÃO
+**Status Final**: (Aprovada / Aprovada com Ressalvas / Reprovada)
+**Justificativa Técnica**: (Resumo do parecer do auditor)
+**Plano de Ação**:
+1. (Ponto de melhoria 1)
+2. (Ponto de melhoria 2)
 """
 
 # ==========================================

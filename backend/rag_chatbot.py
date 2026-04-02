@@ -220,7 +220,7 @@ def criar_chatbot(fontes=None, textos_arquivos=None):
         embeddings = OpenAIEmbeddings()
         vectorstore = FAISS.from_documents(docs, embeddings)
         
-        retriever = vectorstore.as_retriever(search_kwargs={"k": 5})
+        retriever = vectorstore.as_retriever(search_kwargs={"k": 15})
         llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 
         chain = RetrievalQA.from_chain_type(

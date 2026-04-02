@@ -155,23 +155,36 @@ function AppContent(): JSX.Element {
   };
 
   // Upload para o endpoint especializado que armazena o texto no backend
+  // Upload para o endpoint especializado que armazena o texto no backend
   const handleFileUpload = async (files: FileList) => {
     setUploading(true);
+    
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       const formData = new FormData();
+      
+      // O nome do campo deve ser exatamente "file" para coincidir com o backend
       formData.append("file", file);
+
       try {
         const response = await axios.post(`${API_BASE}/upload/${sessionId}`, formData, {
           headers: { 
-            "Content-Type": "multipart/form-data", 
+            // REMOVIDO: "Content-Type": "multipart/form-data" 
+            // O axios/navegador precisa definir isso automaticamente com o 'boundary' correto.
             'Authorization': `Bearer ${token}` 
           },
         });
-        setUploadedFiles((prev) => [...prev, { name: file.name, path: response.data.filename }]);
-      } catch (error) {
+
+        // O backend retorna {"status": "sucesso", "filename": file.filename}
+        setUploadedFiles((prev) => [
+          ...prev, 
+          { name: file.name, path: response.data.filename }
+        ]);
+        
+      } catch (error: any) {
         console.error("Erro ao fazer upload:", error);
-        alert(`Erro ao carregar o arquivo ${file.name}`);
+        const errorMsg = error.response?.data?.detail || `Erro ao carregar o arquivo ${file.name}`;
+        alert(errorMsg);
       }
     }
     setUploading(false);

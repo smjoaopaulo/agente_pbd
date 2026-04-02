@@ -39,6 +39,7 @@ MAX_WEB_TEXT = 60000
 # =====================================================
 
 def extrair_texto_arquivo(file):
+    file.file.seek(0)
     """
     Extrai texto de objetos UploadFile (FastAPI) suportando TXT, PDF e DOCX.
     """

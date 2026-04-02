@@ -5,12 +5,10 @@ from datetime import datetime
 class AvaliacaoRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
     nome_solucao: str = Field(..., min_length=1, max_length=200)
-    fontes: List[str] = Field(..., min_length=1)
+    fontes: List[str] = Field(default=[], min_length=0) 
 
     @field_validator('fontes', mode='after')
     def validate_fontes(cls, v):
-        if not v or all(not fonte.strip() for fonte in v):
-            raise ValueError("Pelo menos uma fonte válida é obrigatória")
         return [fonte.strip() for fonte in v if fonte.strip()]
 
 class ChatRequest(BaseModel):

@@ -1,19 +1,19 @@
 services:
   backend:
-    build: ./backend
+    build: .
     container_name: agente-api
     ports:
       - "8080:8080"
-    env_file: ./backend/.env 
+    env_file: ./.env
     volumes:
-      - ./backend/data:/app/data
+      - ./data:/app/data
 
   frontend:
     image: node:20
     container_name: agente-front
     working_dir: /app
     volumes:
-      - .:/app  # Mapeia a raiz onde está o seu package.json e src/
+      - ../frontend:/app  # Mapeia a raiz onde está o seu package.json e src/ 
     ports:
       - "5173:5173"
     command: sh -c "npm install && npm run dev -- --host"

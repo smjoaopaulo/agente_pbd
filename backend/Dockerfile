@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # 2. Instala os requisitos do Python
-COPY backend/requirements.txt .
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 3. INSTALA O CHROMIUM E AS DEPENDÊNCIAS DE SISTEMA (Mágica do Playwright)
@@ -18,7 +18,7 @@ RUN playwright install chromium
 RUN playwright install-deps chromium
 
 # 4. Copia o restante do código
-COPY backend/ .
+COPY . .
 
 EXPOSE 8080
 

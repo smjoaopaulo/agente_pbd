@@ -1,11 +1,10 @@
 import logging
 import requests
 from typing import List
-from bs4 import BeautifulSoup  # type: ignore[import-not-found]
+from bs4 import BeautifulSoup  
 import re
 import unicodedata
-from urllib.parse import urljoin, urlparse
-
+import os
 from langchain.schema import Document
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
@@ -192,7 +191,8 @@ def dividir_textos(textos: List[str]):
     )
     docs = []
     for t in textos:
-        if not t: continue
+        if not t:
+            continue
         partes = splitter.split_text(t)
         for p in partes:
             docs.append(Document(page_content=p))
@@ -217,11 +217,17 @@ def criar_chatbot(fontes=None, textos_arquivos=None):
         docs = dividir_textos(textos)
         logger.info(f"Criando RAG com {len(docs)} chunks")
 
-        embeddings = OpenAIEmbeddings()
+        embeddings = OpenAIEmbeddings(
+            openai_api_base="https://proxy.dta.totvs.ai/v1", # URL do Proxy TOTVS
+            openai_api_key=os.getenv("OPENAI_API_KEY"),      # Seu token
+            check_embedding_ctx_length=False
+        )
         vectorstore = FAISS.from_documents(docs, embeddings)
         
         retriever = vectorstore.as_retriever(search_kwargs={"k": 15})
-        llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+        llm = ChatOpenAI(model="gpt-4o-mini",
+            temperature=0,
+            openai_api_base="https://proxy.dta.totvs.ai/v1")
 
         chain = RetrievalQA.from_chain_type(
             llm=llm,

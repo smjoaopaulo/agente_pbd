@@ -4,7 +4,8 @@ from fastapi.encoders import jsonable_encoder
 from jose import jwt
 from config import JWT_SECRET, ALGORITHM
 from schemas import LoginRequest, LoginResponse, HealthResponse
-from ai_manager import initialize_ai_client, get_client, get_model, ensure_client_or_raise, ai_initialized
+import ai_manager
+from ai_manager import initialize_ai_client, get_client, get_model
 from memory_storage import sessions_data, historico_conversas
 from config import USE_PROXY, OPENAI_API_KEY, ANTHROPIC_API_KEY, logger
 
@@ -40,10 +41,11 @@ def health_check():
     """Health check"""
     client = get_client()
     model = get_model()
+    ai_ready = ai_manager.is_ai_ready()
     return HealthResponse(
-        status="healthy" if ai_initialized and (client and model) else "degraded",
+        status="healthy" if ai_ready and (client and model) else "degraded",
         api_key_configured=bool(OPENAI_API_KEY) or bool(ANTHROPIC_API_KEY),
-        ai_client_initialized=ai_initialized and bool(client and model),
+        ai_client_initialized=ai_ready and bool(client and model),
         model_name=model
     )
 
@@ -61,10 +63,7 @@ def get_sessions_status():
 @router.post("/reinitialize_ai")
 async def reinitialize_ai_client_endpoint():
     """Força reinicialização da IA"""
-    from ai_manager import initialize_ai_client
-    # Nota: Em Python, modificar globais de outro módulo requer cuidado, 
-    # mas initialize_ai_client já lida com 'global' internamente no módulo dele.
-    success = initialize_ai_client()
+    success = await initialize_ai_client()
     return {"success": success, "message": "Reinicializado"}
 
 @router.get("/debug/config")

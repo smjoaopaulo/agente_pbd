@@ -1,4 +1,4 @@
-import openai
+import asyncio
 from openai import AsyncOpenAI
 from config import logger, USE_PROXY, OPENAI_API_KEY, MODEL_NAME
 from fastapi import HTTPException, status
@@ -9,6 +9,7 @@ import os
 client = None
 MODEL = None
 ai_initialized = False
+_ai_init_lock = asyncio.Lock()
 
 async def initialize_ai_client():
     """Inicializa o cliente de IA via Gateway TOTVS (Async)"""
@@ -64,6 +65,23 @@ async def initialize_ai_client():
         logger.error(f"❌ Erro na inicialização via Gateway: {e}")
         ai_initialized = False
         return False
+
+async def ensure_client_ready_or_raise():
+    """Garante inicialização do cliente IA em ambientes serverless."""
+    global ai_initialized, client, MODEL
+    if ai_initialized and client is not None and MODEL is not None:
+        return
+
+    async with _ai_init_lock:
+        if ai_initialized and client is not None and MODEL is not None:
+            return
+        success = await initialize_ai_client()
+        if not success or client is None or MODEL is None:
+            logger.error("❌ Cliente IA indisponível após tentativa de inicialização.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Serviço de IA indisponível. Verifique as chaves e o proxy."
+            )
 
 # --- FUNÇÕES AUXILIARES DE ESTADO ---
 

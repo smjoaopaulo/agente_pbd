@@ -24,6 +24,7 @@ pdfplumber
 
 # Extração Web e Parsing (Essencial para Salesbud)
 playwright
+requests
 beautifulsoup4
 readability-lxml
 lxml

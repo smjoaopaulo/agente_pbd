@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+backend/.venv
+backend/venv
+frontend/node_modules
+node_modules
+npm-debug.log
+Dockerfile
+docker-compose.yaml
+backend/docker-compose.yaml
+README.md
+*.pyc
+__pycache__
+.vscode

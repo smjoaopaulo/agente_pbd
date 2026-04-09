@@ -1,8 +1,11 @@
 import os
 import uvicorn
 import shutil
+from pathlib import Path
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 from config import logger, TEMP_DIR
 import ai_manager
@@ -39,6 +42,22 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Serve the frontend build when available in the container
+static_dir = Path(__file__).resolve().parent / "frontend" / "dist"
+if static_dir.exists():
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_spa_root():
+        return FileResponse(static_dir / "index.html")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str):
+        file_path = static_dir / full_path
+        if file_path.exists() and file_path.is_file():
+            return FileResponse(file_path)
+        return FileResponse(static_dir / "index.html")
+
 # ==========================================
 # CONFIGURAÇÃO DE CORS (Essencial para o Frontend)
 # ==========================================
@@ -53,7 +72,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.get("/")
+@app.get("/health")
 async def health_check():
     ready = ai_manager.is_ai_ready()
     return {

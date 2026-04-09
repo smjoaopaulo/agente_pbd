@@ -17,7 +17,7 @@ from memory_storage import (
     rag_chains
 )
 
-from ai_manager import ensure_client_or_raise, get_client, get_model
+from ai_manager import ensure_client_ready_or_raise, get_client, get_model
 
 from rag_chatbot import (
     criar_chatbot,
@@ -230,7 +230,7 @@ async def avaliar_privacidade(
     background_tasks: BackgroundTasks, 
     user_email: str = Depends(validar_token_jwt)
 ):
-    ensure_client_or_raise()
+    await ensure_client_ready_or_raise()
     client = get_client()
     model = get_model()
     background_tasks.add_task(cleanup_old_sessions)
